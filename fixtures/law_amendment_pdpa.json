@@ -1,0 +1,17 @@
+{
+  "fixture_id": "LAW-PDPA-2026-DRAFT",
+  "source_id": "SRC-LAW-01",
+  "type": "law",
+  "bucket": "laws",
+  "url": "https://ratchakitcha.example.go.th/pdpa-2026-amendment",
+  "origin_key": "LAW-PDPA-2019",
+  "title": "ร่างประกาศแก้ไข พ.ร.บ.คุ้มครองข้อมูลส่วนบุคคล (PDPA 2569)",
+  "published_at": "2026-11-28",
+  "event_date": "2027-01-15",
+  "effective_date": "2027-03-01",
+  "date_precision": "day",
+  "content_type": "text/plain",
+  "text": "มาตรา 37 ผู้ควบคุมข้อมูลส่วนบุคคลต้องจัดให้มีมาตรการรักษาความมั่นคงปลอดภัยที่เหมาะสม รวมถึงการเฝ้าระวังภัยคุกคาม Deepfake และระบบตรวจจับเหตุละเมิดอัตโนมัติ และแจ้ง สกมช. ภายใน 48 ชั่วโมง\nมาตรา 37/1 กรณีใช้งาน AI ประมวลผลข้อมูลส่วนบุคคลขนาดใหญ่ ต้องจัดทำบันทึกประเมินความเสี่ยงและชุดหลักฐานประกอบการตรวจสอบทุกครั้งที่มีการเปลี่ยนรุ่นโมเดล",
+  "idempotency_key": "fixture-law-pdpa-2026-v1",
+  "is_counter_evidence": false
+}

@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "n2b-api"
+version = "0.1.0"
+description = "News-to-Biz Ingestion Gateway and Console API"
+requires-python = ">=3.11"
+dependencies = [
+  "fastapi>=0.115.0",
+  "uvicorn[standard]>=0.30.0",
+  "python-multipart>=0.0.9",
+  "fpdf2>=2.7.9",
+  "pillow>=10.3.0",
+]
+
+[tool.setuptools.packages.find]
+include = ["app*"]

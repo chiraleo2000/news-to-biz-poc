@@ -1,0 +1,783 @@
+from __future__ import annotations
+
+import csv
+import io
+import json
+import uuid
+from datetime import UTC, datetime
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, HTTPException, Response, status
+from n2b_shared.contracts import (
+    BETIMES_BUCKETS,
+    EXTERNAL_BUCKETS,
+    INTERNAL_DBS,
+    LOGICAL_BUCKETS,
+    AuditEventOut,
+    BucketType,
+    ConnectionCreate,
+    ConnectionOut,
+    DocType,
+    KeywordCreate,
+    KeywordProposalCreate,
+    SourceConfigCreate,
+    SourceConfigOut,
+)
+from n2b_shared.db import get_conn, require_row
+from n2b_shared.queue import get_redis
+
+from ..catalog_data import load_opportunities, load_source_catalog
+from psycopg.types.json import Jsonb
+from pydantic import BaseModel
+
+from ..auth import (
+    ActorContext,
+    generate_api_key,
+    get_console_actor,
+    record_audit_event,
+    require_admin,
+    require_user_or_admin,
+)
+
+router = APIRouter(prefix="/v1", tags=["admin"])
+
+
+class SourceRequestCreate(BaseModel):
+    title: str
+    url: str | None = None
+    type: DocType = "news"
+    bucket: BucketType = "news"
+    reason: str
+
+
+class SourceRequestDecision(BaseModel):
+    decision: str  # approve | reject
+    conn_id: str = "CONN-GOV"
+
+
+@router.get("/buckets")
+def list_buckets() -> dict[str, Any]:
+    return {
+        "logical_buckets": list(LOGICAL_BUCKETS),
+        "external_buckets": list(EXTERNAL_BUCKETS),
+        "betimes_buckets": list(BETIMES_BUCKETS),
+        "internal_dbs": list(INTERNAL_DBS),
+    }
+
+
+@router.get("/ontology")
+def get_active_ontology() -> dict[str, Any]:
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute("SELECT * FROM ontology_versions ORDER BY created_at DESC")
+        rows = cur.fetchall()
+    return {"versions": rows, "active": rows[0] if rows else None}
+
+
+@router.get("/source-catalog")
+def source_catalog() -> dict[str, Any]:
+    return load_source_catalog()
+
+
+@router.get("/opportunities")
+def list_opportunities() -> dict[str, Any]:
+    return load_opportunities()
+
+
+@router.get("/connections", response_model=list[ConnectionOut])
+def list_connections() -> list[dict[str, Any]]:
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute(
+            """
+                SELECT conn_id, name, type, provider, endpoint, seed_urls, secret_ref,
+                       scopes, daily_quota, status, last_tested_at, last_test_result,
+                       created_at, updated_at
+                FROM connections
+                ORDER BY created_at ASC
+                """
+        )
+        return cur.fetchall()
+
+
+@router.post(
+    "/connections",
+    response_model=ConnectionOut,
+    status_code=status.HTTP_201_CREATED,
+    responses={409: {"description": "Connection already exists"}},
+)
+def create_connection(
+    body: ConnectionCreate,
+    actor: Annotated[ActorContext, Depends(require_admin)],
+) -> dict[str, Any]:
+    conn_id = body.conn_id or f"CONN-{uuid.uuid4().hex[:6].upper()}"
+    api_key_once: str | None = None
+    api_key_hash: str | None = None
+    if body.type in ("agent", "mcp", "webhook", "api"):
+        api_key_once, api_key_hash = generate_api_key("n2b")
+    secret_ref = body.secret_ref or f"docker://{conn_id.lower()}"
+
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT 1 FROM connections WHERE conn_id = %s", (conn_id,))
+            if cur.fetchone():
+                raise HTTPException(status_code=409, detail=f"Connection {conn_id} already exists")
+            cur.execute(
+                """
+                INSERT INTO connections (
+                    conn_id, name, type, provider, endpoint, seed_urls, secret_ref,
+                    api_key_hash, scopes, daily_quota, status
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'draft')
+                RETURNING conn_id, name, type, provider, endpoint, seed_urls, secret_ref,
+                          scopes, daily_quota, status, last_tested_at, last_test_result,
+                          created_at, updated_at
+                """,
+                (
+                    conn_id,
+                    body.name,
+                    body.type,
+                    body.provider,
+                    body.endpoint,
+                    Jsonb(body.seed_urls),
+                    secret_ref,
+                    api_key_hash,
+                    Jsonb(body.scopes),
+                    body.daily_quota,
+                ),
+            )
+            created = cur.fetchone()
+        record_audit_event(
+            conn,
+            actor=actor.actor,
+            role=actor.role,
+            action="create_connection",
+            target=conn_id,
+            before_state=None,
+            after_state={"status": "draft", "type": body.type},
+        )
+        conn.commit()
+    created = require_row(created, what="created connection")
+    created["api_key_once"] = api_key_once
+    return created
+
+
+@router.post(
+    "/connections/{conn_id}/test",
+    response_model=ConnectionOut,
+    responses={404: {"description": "Connection not found"}},
+)
+def test_connection(conn_id: str, actor: Annotated[ActorContext, Depends(require_admin)]) -> dict[str, Any]:
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT * FROM connections WHERE conn_id = %s", (conn_id,))
+            existing = cur.fetchone()
+            if not existing:
+                raise HTTPException(status_code=404, detail="Connection not found")
+            prev_status = existing["status"]
+            new_status = "active" if prev_status == "active" else "tested"
+            now = datetime.now(UTC)
+            cur.execute(
+                """
+                UPDATE connections
+                SET status = %s, last_tested_at = %s, last_test_result = 'ok', updated_at = NOW()
+                WHERE conn_id = %s
+                RETURNING conn_id, name, type, provider, endpoint, seed_urls, secret_ref,
+                          scopes, daily_quota, status, last_tested_at, last_test_result,
+                          created_at, updated_at
+                """,
+                (new_status, now, conn_id),
+            )
+            updated = cur.fetchone()
+        record_audit_event(
+            conn,
+            actor=actor.actor,
+            role=actor.role,
+            action="test_connection",
+            target=conn_id,
+            before_state={"status": prev_status},
+            after_state={"status": new_status, "result": "ok"},
+        )
+        conn.commit()
+    return require_row(updated, what="tested connection")
+
+
+@router.post(
+    "/connections/{conn_id}/activate",
+    response_model=ConnectionOut,
+    responses={
+        400: {"description": "Connection must be tested before activation"},
+        404: {"description": "Connection not found"},
+    },
+)
+def activate_connection(conn_id: str, actor: Annotated[ActorContext, Depends(require_admin)]) -> dict[str, Any]:
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT * FROM connections WHERE conn_id = %s", (conn_id,))
+            existing = cur.fetchone()
+            if not existing:
+                raise HTTPException(status_code=404, detail="Connection not found")
+            if existing["status"] not in ("tested", "active"):
+                raise HTTPException(status_code=400, detail="Connection must be tested before activation")
+            cur.execute(
+                """
+                UPDATE connections
+                SET status = 'active', updated_at = NOW()
+                WHERE conn_id = %s
+                RETURNING conn_id, name, type, provider, endpoint, seed_urls, secret_ref,
+                          scopes, daily_quota, status, last_tested_at, last_test_result,
+                          created_at, updated_at
+                """,
+                (conn_id,),
+            )
+            updated = cur.fetchone()
+        record_audit_event(
+            conn,
+            actor=actor.actor,
+            role=actor.role,
+            action="activate_connection",
+            target=conn_id,
+            before_state={"status": existing["status"]},
+            after_state={"status": "active"},
+        )
+        conn.commit()
+    return require_row(updated, what="activated connection")
+
+
+@router.post("/connections/{conn_id}/rotate-key", response_model=ConnectionOut)
+def rotate_connection_key(conn_id: str, actor: Annotated[ActorContext, Depends(require_admin)]) -> dict[str, Any]:
+    raw_key, key_hash = generate_api_key("n2b")
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE connections
+                SET api_key_hash = %s, updated_at = NOW()
+                WHERE conn_id = %s
+                RETURNING conn_id, name, type, provider, endpoint, seed_urls, secret_ref,
+                          scopes, daily_quota, status, last_tested_at, last_test_result,
+                          created_at, updated_at
+                """,
+                (key_hash, conn_id),
+            )
+            updated = cur.fetchone()
+            if not updated:
+                raise HTTPException(status_code=404, detail="Connection not found")
+        record_audit_event(
+            conn,
+            actor=actor.actor,
+            role=actor.role,
+            action="rotate_connection_key",
+            target=conn_id,
+            before_state=None,
+            after_state={"rotated": True},
+        )
+        conn.commit()
+    updated = require_row(updated, what="rotated connection key")
+    updated["api_key_once"] = raw_key
+    return updated
+
+
+class CollectorRunIn(BaseModel):
+    source_id: str | None = None
+
+
+@router.post("/collector/run")
+def trigger_collector_run(
+    body: CollectorRunIn,
+    actor: Annotated[ActorContext, Depends(require_admin)],
+) -> dict[str, str]:
+    get_redis().rpush("n2b:collect:trigger", body.source_id or "*")
+    record_note = actor.actor
+    return {"queued": "true", "source_id": body.source_id or "*", "actor": record_note}
+
+
+@router.get("/sources", response_model=list[SourceConfigOut])
+def list_sources() -> list[dict[str, Any]]:
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute("SELECT * FROM source_configs ORDER BY created_at ASC")
+        return cur.fetchall()
+
+
+@router.post(
+    "/sources",
+    response_model=SourceConfigOut,
+    status_code=status.HTTP_201_CREATED,
+    responses={
+        404: {"description": "Connection not found"},
+        409: {"description": "Source already exists"},
+    },
+)
+def create_source(
+    body: SourceConfigCreate,
+    actor: Annotated[ActorContext, Depends(require_admin)],
+) -> dict[str, Any]:
+    source_id = body.source_id or f"SRC-{uuid.uuid4().hex[:6].upper()}"
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT 1 FROM connections WHERE conn_id = %s", (body.conn_id,))
+            if not cur.fetchone():
+                raise HTTPException(status_code=404, detail=f"Connection {body.conn_id} not found")
+            cur.execute("SELECT 1 FROM source_configs WHERE source_id = %s", (source_id,))
+            if cur.fetchone():
+                raise HTTPException(status_code=409, detail=f"Source {source_id} already exists")
+            cur.execute(
+                """
+                INSERT INTO source_configs (
+                    source_id, conn_id, name, type, bucket, provider,
+                    schedule_cron, keyword_set_id, policy_id, retention, status, config_json
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'draft', %s)
+                RETURNING *
+                """,
+                (
+                    source_id,
+                    body.conn_id,
+                    body.name,
+                    body.type,
+                    body.bucket,
+                    body.provider,
+                    body.schedule_cron,
+                    body.keyword_set_id,
+                    body.policy_id,
+                    body.retention,
+                    Jsonb(body.config_json),
+                ),
+            )
+            created = cur.fetchone()
+        record_audit_event(
+            conn,
+            actor=actor.actor,
+            role=actor.role,
+            action="create_source",
+            target=source_id,
+            before_state=None,
+            after_state={"status": "draft", "bucket": body.bucket},
+        )
+        conn.commit()
+    return require_row(created, what="created source")
+
+
+def _transition_source(
+    source_id: str,
+    expected_from: tuple[str, ...],
+    target_status: str,
+    action: str,
+    actor: ActorContext,
+) -> dict[str, Any]:
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT * FROM source_configs WHERE source_id = %s", (source_id,))
+            existing = cur.fetchone()
+            if not existing:
+                raise LookupError("Source not found")
+            if existing["status"] not in expected_from:
+                raise ValueError(
+                    f"Cannot {action} from status '{existing['status']}' (expected {expected_from})"
+                )
+            if target_status == "approved":
+                cur.execute(
+                    """
+                    UPDATE source_configs
+                    SET status = 'approved', approved_by = %s, approved_at = NOW(), revision = revision + 1, updated_at = NOW()
+                    WHERE source_id = %s
+                    RETURNING *
+                    """,
+                    (actor.actor, source_id),
+                )
+            else:
+                cur.execute(
+                    """
+                    UPDATE source_configs
+                    SET status = %s, revision = revision + 1, updated_at = NOW()
+                    WHERE source_id = %s
+                    RETURNING *
+                    """,
+                    (target_status, source_id),
+                )
+            updated = cur.fetchone()
+        record_audit_event(
+            conn,
+            actor=actor.actor,
+            role=actor.role,
+            action=action,
+            target=source_id,
+            before_state={"status": existing["status"]},
+            after_state={"status": target_status},
+        )
+        conn.commit()
+    return require_row(updated, what="transitioned source")
+
+
+_SOURCE_TRANSITION_RESPONSES: dict[int | str, dict[str, Any]] = {
+    400: {"description": "Invalid source status transition"},
+    404: {"description": "Source not found"},
+}
+
+
+@router.post("/sources/{source_id}/test", response_model=SourceConfigOut, responses=_SOURCE_TRANSITION_RESPONSES)
+def test_source(source_id: str, actor: Annotated[ActorContext, Depends(require_admin)]) -> dict[str, Any]:
+    try:
+        return _transition_source(source_id, ("draft", "tested"), "tested", "test_source", actor)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/sources/{source_id}/approve", response_model=SourceConfigOut, responses=_SOURCE_TRANSITION_RESPONSES)
+def approve_source(source_id: str, actor: Annotated[ActorContext, Depends(require_admin)]) -> dict[str, Any]:
+    try:
+        return _transition_source(source_id, ("tested",), "approved", "approve_source", actor)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/sources/{source_id}/activate", response_model=SourceConfigOut, responses=_SOURCE_TRANSITION_RESPONSES)
+def activate_source(source_id: str, actor: Annotated[ActorContext, Depends(require_admin)]) -> dict[str, Any]:
+    try:
+        return _transition_source(source_id, ("approved", "active"), "active", "activate_source", actor)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/source-requests")
+def list_source_requests() -> list[dict[str, Any]]:
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute("SELECT * FROM source_requests ORDER BY created_at DESC")
+        return cur.fetchall()
+
+
+@router.post("/source-requests", status_code=status.HTTP_201_CREATED)
+def create_source_request(
+    body: SourceRequestCreate,
+    actor: Annotated[ActorContext, Depends(require_user_or_admin)],
+) -> dict[str, Any]:
+    req_id = f"REQ-{uuid.uuid4().hex[:6].upper()}"
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO source_requests (request_id, requested_by, title, url, type, bucket, reason, status)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, 'pending')
+                RETURNING *
+                """,
+                (req_id, actor.actor, body.title.strip(), body.url, body.type, body.bucket, body.reason.strip()),
+            )
+            created = cur.fetchone()
+        record_audit_event(
+            conn,
+            actor=actor.actor,
+            role=actor.role,
+            action="create_source_request",
+            target=req_id,
+            before_state=None,
+            after_state={"title": body.title, "bucket": body.bucket},
+        )
+        conn.commit()
+    return require_row(created, what="created source request")
+
+
+@router.post(
+    "/source-requests/{request_id}/decision",
+    responses={
+        400: {"description": "Invalid decision or request already decided"},
+        404: {"description": "Source request not found"},
+    },
+)
+def decide_source_request(
+    request_id: str,
+    body: SourceRequestDecision,
+    actor: Annotated[ActorContext, Depends(require_admin)],
+) -> dict[str, Any]:
+    choice = body.decision.strip().lower()
+    if choice not in ("approve", "reject"):
+        raise HTTPException(status_code=400, detail="decision must be 'approve' or 'reject'")
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT * FROM source_requests WHERE request_id = %s", (request_id,))
+            req_row = cur.fetchone()
+            if not req_row:
+                raise HTTPException(status_code=404, detail="Source request not found")
+            if req_row["status"] != "pending":
+                raise HTTPException(status_code=400, detail="Source request already decided")
+
+            created_source_id: str | None = None
+            new_status = "rejected"
+            if choice == "approve":
+                new_status = "approved"
+                created_source_id = f"SRC-{uuid.uuid4().hex[:6].upper()}"
+                cur.execute(
+                    """
+                    INSERT INTO source_configs (
+                        source_id, conn_id, name, type, bucket, provider,
+                        schedule_cron, keyword_set_id, policy_id, retention, status, config_json
+                    )
+                    VALUES (%s, %s, %s, %s, %s, 'internal', '0 */6 * * *', 'KW-01', 'POL-01', '365d', 'draft', %s)
+                    """,
+                    (
+                        created_source_id,
+                        body.conn_id,
+                        req_row["title"],
+                        req_row["type"],
+                        req_row["bucket"],
+                        Jsonb({"requested_by": req_row["requested_by"], "url": req_row["url"]}),
+                    ),
+                )
+
+            cur.execute(
+                """
+                UPDATE source_requests
+                SET status = %s, reviewed_by = %s, created_source_id = %s
+                WHERE request_id = %s
+                RETURNING *
+                """,
+                (new_status, actor.actor, created_source_id, request_id),
+            )
+            updated = cur.fetchone()
+        record_audit_event(
+            conn,
+            actor=actor.actor,
+            role=actor.role,
+            action=f"{choice}_source_request",
+            target=request_id,
+            before_state={"status": "pending"},
+            after_state={"status": new_status, "created_source_id": created_source_id},
+        )
+        conn.commit()
+    return require_row(updated, what="decided source request")
+
+
+@router.get("/audit", response_model=list[AuditEventOut])
+def list_audit_events(
+    role: str | None = None,
+    action: str | None = None,
+    limit: int = 100,
+) -> list[dict[str, Any]]:
+    safe_limit = min(max(limit, 1), 500)
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute(
+            """
+                SELECT * FROM audit_events
+                WHERE (%s::text IS NULL OR role = %s::text)
+                  AND (%s::text IS NULL OR action = %s::text)
+                ORDER BY event_id DESC
+                LIMIT %s
+                """,
+            (role, role, action, action, safe_limit),
+        )
+        return cur.fetchall()
+
+
+@router.get("/audit/export", responses={400: {"description": "Unsupported export format"}})
+def export_audit_events(
+    actor: Annotated[ActorContext, Depends(require_admin)],
+    format: str = "csv",
+) -> Response:
+    fmt = format.strip().lower()
+    if fmt not in ("csv", "json"):
+        raise HTTPException(status_code=400, detail="format must be 'csv' or 'json'")
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute("SELECT * FROM audit_events ORDER BY event_id DESC LIMIT 1000")
+        rows = cur.fetchall()
+
+    if fmt == "json":
+        payload = json.dumps(rows, ensure_ascii=False, default=str, indent=2)
+        return Response(
+            content=payload,
+            media_type="application/json",
+            headers={"Content-Disposition": 'attachment; filename="n2b-audit-log.json"'},
+        )
+
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["event_id", "actor", "role", "action", "target", "before_state", "after_state", "at"])
+    for r in rows:
+        writer.writerow(
+            [
+                r["event_id"],
+                r["actor"],
+                r["role"],
+                r["action"],
+                r["target"],
+                json.dumps(r["before_state"], ensure_ascii=False) if r["before_state"] else "",
+                json.dumps(r["after_state"], ensure_ascii=False) if r["after_state"] else "",
+                r["at"].isoformat() if r["at"] else "",
+            ]
+        )
+    return Response(
+        content=buf.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="n2b-audit-log.csv"'},
+    )
+
+
+@router.get("/keywords")
+def list_keywords() -> list[dict[str, Any]]:
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT k.*,
+                   COALESCE(
+                       json_agg(json_build_object('synonym_id', s.synonym_id, 'term', s.term, 'lang', s.lang, 'status', s.status))
+                       FILTER (WHERE s.synonym_id IS NOT NULL),
+                       '[]'::json
+                   ) AS synonyms
+            FROM keywords k
+            LEFT JOIN synonyms s ON s.keyword_id = k.keyword_id
+            GROUP BY k.keyword_id
+            ORDER BY k.created_at DESC
+            """
+        )
+        return cur.fetchall()
+
+
+@router.post("/keywords", status_code=status.HTTP_201_CREATED)
+def create_keyword(
+    body: KeywordCreate,
+    actor: Annotated[ActorContext, Depends(require_user_or_admin)],
+) -> dict[str, Any]:
+    kw_id = f"KW-{uuid.uuid4().hex[:6].upper()}"
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO keywords (keyword_id, keyword_set_id, term, bucket, weight, status, created_by)
+                VALUES (%s, %s, %s, %s, %s, 'approved', %s)
+                ON CONFLICT (keyword_set_id, term) DO UPDATE SET weight = EXCLUDED.weight
+                RETURNING *
+                """,
+                (kw_id, body.keyword_set_id, body.term.strip(), body.bucket, body.weight, actor.actor),
+            )
+            kw_row = require_row(cur.fetchone(), what="created keyword")
+            for syn in body.synonyms:
+                syn_clean = syn.strip()
+                if syn_clean:
+                    cur.execute(
+                        """
+                        INSERT INTO synonyms (synonym_id, keyword_id, term, lang, status, proposed_by, approved_by)
+                        VALUES (%s, %s, %s, %s, 'approved', %s, %s)
+                        ON CONFLICT (keyword_id, term) DO NOTHING
+                        """,
+                        (
+                            f"SYN-{uuid.uuid4().hex[:6].upper()}",
+                            kw_row["keyword_id"],
+                            syn_clean,
+                            "th" if any("\u0e00" <= ch <= "\u0e7f" for ch in syn_clean) else "en",
+                            actor.actor,
+                            actor.actor,
+                        ),
+                    )
+        record_audit_event(
+            conn,
+            actor=actor.actor,
+            role=actor.role,
+            action="create_keyword",
+            target=body.term,
+            before_state=None,
+            after_state={"bucket": body.bucket, "weight": body.weight},
+        )
+        conn.commit()
+    return kw_row
+
+
+@router.get("/keywords/proposals")
+def list_keyword_proposals(status_filter: str | None = None) -> list[dict[str, Any]]:
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute(
+            """
+                SELECT * FROM keyword_proposals
+                WHERE (%s::text IS NULL OR status = %s::text)
+                ORDER BY created_at DESC
+                """,
+            (status_filter, status_filter),
+        )
+        return cur.fetchall()
+
+
+@router.post("/keywords/proposals", status_code=status.HTTP_201_CREATED)
+def create_keyword_proposal(
+    body: KeywordProposalCreate,
+    actor: Annotated[ActorContext, Depends(get_console_actor)],
+) -> dict[str, Any]:
+    proposal_id = f"KWP-{uuid.uuid4().hex[:6].upper()}"
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO keyword_proposals (proposal_id, terms, reason, evidence_url, proposed_by, status)
+                VALUES (%s, %s, %s, %s, %s, 'pending')
+                RETURNING *
+                """,
+                (proposal_id, Jsonb(body.terms), body.reason, body.evidence_url, actor.actor),
+            )
+            row = cur.fetchone()
+        record_audit_event(
+            conn,
+            actor=actor.actor,
+            role=actor.role,
+            action="propose_keywords",
+            target=proposal_id,
+            before_state=None,
+            after_state={"terms": body.terms},
+        )
+        conn.commit()
+    return require_row(row, what="created keyword proposal")
+
+
+@router.post(
+    "/keywords/proposals/{proposal_id}/decision",
+    responses={
+        400: {"description": "Invalid decision"},
+        404: {"description": "Proposal not found"},
+    },
+)
+def decide_keyword_proposal(
+    proposal_id: str,
+    decision: dict[str, str],
+    actor: Annotated[ActorContext, Depends(require_user_or_admin)],
+) -> dict[str, Any]:
+    choice = (decision.get("decision") or "").lower()
+    if choice not in ("approve", "reject"):
+        raise HTTPException(status_code=400, detail="decision must be 'approve' or 'reject'")
+    bucket = decision.get("bucket", "news")
+    new_status = "approved" if choice == "approve" else "rejected"
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT * FROM keyword_proposals WHERE proposal_id = %s", (proposal_id,))
+            prop = cur.fetchone()
+            if not prop:
+                raise HTTPException(status_code=404, detail="Proposal not found")
+            cur.execute(
+                """
+                UPDATE keyword_proposals
+                SET status = %s, reviewed_by = %s
+                WHERE proposal_id = %s
+                RETURNING *
+                """,
+                (new_status, actor.actor, proposal_id),
+            )
+            updated = cur.fetchone()
+            if choice == "approve":
+                for term in prop["terms"] or []:
+                    cur.execute(
+                        """
+                        INSERT INTO keywords (keyword_id, keyword_set_id, term, bucket, weight, status, created_by)
+                        VALUES (%s, 'KW-01', %s, %s, 1.0, 'approved', %s)
+                        ON CONFLICT (keyword_set_id, term) DO NOTHING
+                        """,
+                        (f"KW-{uuid.uuid4().hex[:6].upper()}", term, bucket, actor.actor),
+                    )
+        record_audit_event(
+            conn,
+            actor=actor.actor,
+            role=actor.role,
+            action=f"{choice}_keyword_proposal",
+            target=proposal_id,
+            before_state={"status": prop["status"]},
+            after_state={"status": new_status},
+        )
+        conn.commit()
+    return require_row(updated, what="decided keyword proposal")

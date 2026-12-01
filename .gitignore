@@ -1,0 +1,41 @@
+# Secrets and local env
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.ruff_cache/
+.pyrefly_cache/
+pyrefly_errors*.txt
+
+# Node
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Docker / local data
+vault/**
+!vault/.gitkeep
+
+# Generated fixtures and e2e artifacts
+fixtures/sample_docs/
+tests/e2e/test-results/
+tests/e2e/playwright-report/
+
+# IDE / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+
+# Sonar / coverage
+.scannerwork/
+coverage/
+.coverage
+htmlcov/

@@ -1,0 +1,367 @@
+name: news-to-biz-poc
+
+networks:
+  n2b:
+    driver: bridge
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    networks: [n2b]
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-n2b}
+      POSTGRES_USER: ${POSTGRES_USER:-n2b}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
+    ports:
+      - "127.0.0.1:${N2B_PG_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-n2b} -d ${POSTGRES_DB:-n2b}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    networks: [n2b]
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:${N2B_REDIS_PORT:-6379}:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  minio:
+    image: cgr.dev/chainguard/minio:latest
+    restart: unless-stopped
+    networks: [n2b]
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set in .env}
+    ports:
+      - "127.0.0.1:${N2B_MINIO_PORT:-9000}:9000"
+      - "127.0.0.1:${N2B_MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - miniodata:/data
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9000"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  neo4j:
+    image: neo4j:5-community
+    restart: unless-stopped
+    networks: [n2b]
+    environment:
+      NEO4J_AUTH: ${NEO4J_USER:-neo4j}/${NEO4J_PASSWORD:?set in .env}
+    ports:
+      - "127.0.0.1:${N2B_NEO4J_HTTP_PORT:-7474}:7474"
+      - "127.0.0.1:${N2B_NEO4J_BOLT_PORT:-7687}:7687"
+    volumes:
+      - neo4jdata:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:7474 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 25
+      start_period: 30s
+
+  api:
+    build:
+      context: .
+      dockerfile: services/api/Dockerfile
+    restart: unless-stopped
+    networks: [n2b]
+    environment:
+      POSTGRES_URL: postgresql://${POSTGRES_USER:-n2b}:${POSTGRES_PASSWORD:?set in .env}@postgres:5432/${POSTGRES_DB:-n2b}
+      REDIS_URL: redis://redis:6379/0
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?set in .env}
+      NEO4J_URI: bolt://neo4j:7687
+      NEO4J_USER: ${NEO4J_USER:-neo4j}
+      NEO4J_PASSWORD: ${NEO4J_PASSWORD:?set in .env}
+      JWT_SECRET: ${JWT_SECRET:?set in .env}
+      DEMO_AUTH_ENABLED: ${DEMO_AUTH_ENABLED:-true}
+      DEMO_ADMIN_PASSWORD: ${DEMO_ADMIN_PASSWORD:?set in .env}
+      DEMO_USER_PASSWORD: ${DEMO_USER_PASSWORD:?set in .env}
+      DEMO_VIEWER_PASSWORD: ${DEMO_VIEWER_PASSWORD:?set in .env}
+      EMBED_PROVIDER: ${EMBED_PROVIDER:-local}
+      LLM_PROVIDER: ${LLM_PROVIDER:-mock}
+      SEARXNG_URL: ${SEARXNG_URL:-http://searxng:8080}
+      CRAWL4AI_URL: ${CRAWL4AI_URL:-http://crawl4ai:11235}
+      COLLECTOR_SERVICE_TOKEN: ${COLLECTOR_SERVICE_TOKEN:-n2b_collector_internal}
+      FETCH_PROVIDER: ${FETCH_PROVIDER:-http_bs4}
+      SEARCH_PROVIDER: ${SEARCH_PROVIDER:-searxng}
+    ports:
+      - "127.0.0.1:${N2B_API_PORT:-8000}:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      neo4j:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  mcp-ingest:
+    build:
+      context: .
+      dockerfile: services/mcp/Dockerfile
+    restart: unless-stopped
+    networks: [n2b]
+    environment:
+      POSTGRES_URL: postgresql://${POSTGRES_USER:-n2b}:${POSTGRES_PASSWORD:?set in .env}@postgres:5432/${POSTGRES_DB:-n2b}
+      API_INTERNAL_URL: http://api:8000
+      SEARXNG_URL: ${SEARXNG_URL:-http://searxng:8080}
+      CRAWL4AI_URL: ${CRAWL4AI_URL:-http://crawl4ai:11235}
+    ports:
+      - "127.0.0.1:${N2B_MCP_PORT:-8101}:8101"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8101/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  worker-ingest:
+    build:
+      context: .
+      dockerfile: services/worker/Dockerfile
+    restart: unless-stopped
+    networks: [n2b]
+    command: ["python", "-m", "n2b_worker.ingest_worker"]
+    environment:
+      POSTGRES_URL: postgresql://${POSTGRES_USER:-n2b}:${POSTGRES_PASSWORD:?set in .env}@postgres:5432/${POSTGRES_DB:-n2b}
+      REDIS_URL: redis://redis:6379/0
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?set in .env}
+      EMBED_PROVIDER: ${EMBED_PROVIDER:-local}
+      SEARXNG_URL: ${SEARXNG_URL:-http://searxng:8080}
+      CRAWL4AI_URL: ${CRAWL4AI_URL:-http://crawl4ai:11235}
+      FETCH_PROVIDER: ${FETCH_PROVIDER:-http_bs4}
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import n2b_shared.queue as q; q.get_redis().ping()\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  collector-runner:
+    build:
+      context: .
+      dockerfile: services/collector/Dockerfile
+    restart: unless-stopped
+    networks: [n2b]
+    environment:
+      POSTGRES_URL: postgresql://${POSTGRES_USER:-n2b}:${POSTGRES_PASSWORD:?set in .env}@postgres:5432/${POSTGRES_DB:-n2b}
+      REDIS_URL: redis://redis:6379/0
+      API_INTERNAL_URL: http://api:8000
+      COLLECTOR_SERVICE_TOKEN: ${COLLECTOR_SERVICE_TOKEN:-n2b_collector_internal}
+      SEARXNG_URL: ${SEARXNG_URL:-http://searxng:8080}
+      CRAWL4AI_URL: ${CRAWL4AI_URL:-http://crawl4ai:11235}
+      FETCH_PROVIDER: ${FETCH_PROVIDER:-http_bs4}
+      SEARCH_PROVIDER: ${SEARCH_PROVIDER:-searxng}
+    depends_on:
+      api:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import n2b_collector.runner\""]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
+  searxng:
+    profiles: ["crawl"]
+    image: docker.io/searxng/searxng:latest
+    restart: unless-stopped
+    networks: [n2b]
+    ports:
+      - "127.0.0.1:${N2B_SEARXNG_PORT:-8888}:8080"
+    volumes:
+      - ./deploy/searxng:/etc/searxng:ro
+    environment:
+      SEARXNG_BASE_URL: http://127.0.0.1:8888/
+
+  crawl4ai:
+    profiles: ["crawl"]
+    image: unclecode/crawl4ai:latest
+    restart: unless-stopped
+    networks: [n2b]
+    ports:
+      - "127.0.0.1:${N2B_CRAWL4AI_PORT:-11235}:11235"
+
+  worker-tag:
+    build:
+      context: .
+      dockerfile: services/worker/Dockerfile
+    restart: unless-stopped
+    networks: [n2b]
+    command: ["python", "-m", "n2b_worker.tag_worker"]
+    environment:
+      POSTGRES_URL: postgresql://${POSTGRES_USER:-n2b}:${POSTGRES_PASSWORD:?set in .env}@postgres:5432/${POSTGRES_DB:-n2b}
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import n2b_shared.queue as q; q.get_redis().ping()\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  worker-analyze:
+    build:
+      context: .
+      dockerfile: services/worker/Dockerfile
+    restart: unless-stopped
+    networks: [n2b]
+    command: ["python", "-m", "n2b_worker.analyze_worker"]
+    environment:
+      POSTGRES_URL: postgresql://${POSTGRES_USER:-n2b}:${POSTGRES_PASSWORD:?set in .env}@postgres:5432/${POSTGRES_DB:-n2b}
+      REDIS_URL: redis://redis:6379/0
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?set in .env}
+      NEO4J_URI: bolt://neo4j:7687
+      NEO4J_USER: ${NEO4J_USER:-neo4j}
+      NEO4J_PASSWORD: ${NEO4J_PASSWORD:?set in .env}
+      VAULT_DIR: /vault
+    volumes:
+      - ./vault:/vault
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import n2b_shared.queue as q; q.get_redis().ping()\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  console:
+    build:
+      context: .
+      dockerfile: console/Dockerfile
+    restart: unless-stopped
+    networks: [n2b]
+    ports:
+      - "127.0.0.1:${N2B_CONSOLE_PORT:-3000}:8080"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/ >/dev/null 2>&1 || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+  test-backend:
+    profiles: ["test"]
+    build:
+      context: .
+      dockerfile: tests/backend/Dockerfile
+    networks: [n2b]
+    environment:
+      POSTGRES_URL: postgresql://${POSTGRES_USER:-n2b}:${POSTGRES_PASSWORD:?set in .env}@postgres:5432/${POSTGRES_DB:-n2b}
+      REDIS_URL: redis://redis:6379/0
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?set in .env}
+      NEO4J_URI: bolt://neo4j:7687
+      NEO4J_USER: ${NEO4J_USER:-neo4j}
+      NEO4J_PASSWORD: ${NEO4J_PASSWORD:?set in .env}
+      API_URL: http://api:8000
+      MCP_URL: http://mcp-ingest:8101
+    depends_on:
+      api:
+        condition: service_healthy
+      mcp-ingest:
+        condition: service_healthy
+      worker-ingest:
+        condition: service_healthy
+      worker-tag:
+        condition: service_healthy
+      worker-analyze:
+        condition: service_healthy
+
+  playwright-e2e:
+    profiles: ["test"]
+    build:
+      context: .
+      dockerfile: tests/e2e/Dockerfile
+    networks: [n2b]
+    environment:
+      BASE_URL: http://console:8080
+      API_URL: http://api:8000
+      MCP_URL: http://mcp-ingest:8101
+    volumes:
+      - ./tests/e2e/screenshots:/e2e/screenshots
+    depends_on:
+      console:
+        condition: service_healthy
+      mcp-ingest:
+        condition: service_healthy
+      worker-ingest:
+        condition: service_healthy
+      worker-tag:
+        condition: service_healthy
+      worker-analyze:
+        condition: service_healthy
+
+  sonarqube:
+    profiles: ["sonar"]
+    image: sonarqube:community
+    networks: [n2b]
+    environment:
+      SONAR_ES_BOOTSTRAP_CHECKS_DISABLE: "true"
+    ports:
+      - "127.0.0.1:19000:9000"
+    volumes:
+      - sonardata:/opt/sonarqube/data
+    healthcheck:
+      test: ["CMD-SHELL", "(curl -fsS http://localhost:9000/api/system/status || wget -qO- http://localhost:9000/api/system/status) | grep -q '\"status\":\"UP\"'"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+
+  sonar-scanner:
+    profiles: ["sonar"]
+    image: sonarsource/sonar-scanner-cli:latest
+    networks: [n2b]
+    environment:
+      SONAR_HOST_URL: http://sonarqube:9000
+    volumes:
+      - .:/usr/src
+    depends_on:
+      sonarqube:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  redisdata:
+  miniodata:
+  neo4jdata:
+  sonardata:

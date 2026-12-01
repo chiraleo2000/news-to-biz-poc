@@ -1,0 +1,9 @@
+{
+  "name": "n2b-e2e",
+  "private": true,
+  "version": "0.1.0",
+  "devDependencies": {
+    "@playwright/test": "1.50.0",
+    "@types/node": "^22.0.0"
+  }
+}

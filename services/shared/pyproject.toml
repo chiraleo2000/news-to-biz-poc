@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "n2b-shared"
+version = "0.1.0"
+description = "Shared contracts, config, storage, queue, embeddings, and text utilities for News-to-Biz PoC"
+requires-python = ">=3.11"
+dependencies = [
+  "pydantic>=2.7.0",
+  "pydantic-settings>=2.2.0",
+  "psycopg[binary,pool]>=3.1.18",
+  "redis>=5.0.4",
+  "boto3>=1.34.0",
+  "neo4j>=5.20.0",
+  "beautifulsoup4>=4.12.3",
+  "pythainlp>=5.0.0",
+  "httpx>=0.27.0",
+]
+
+[tool.setuptools.packages.find]
+include = ["n2b_shared*"]
+
+[tool.setuptools.package-data]
+n2b_shared = ["migrations/*.sql"]

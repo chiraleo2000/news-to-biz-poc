@@ -1,0 +1,16 @@
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "PIE", "S", "PLW", "FAST"]
+ignore = ["E501", "S101"]
+
+[tool.pyrefly]
+search-path = [
+  "services/shared",
+  "services/api",
+  "services/mcp",
+  "services/worker",
+]
+ignore-missing-imports = ["fpdf", "fpdf.*", "magic"]

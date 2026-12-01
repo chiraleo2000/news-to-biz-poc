@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "n2b-collector"
+version = "0.1.0"
+description = "Fixed-code collector runner for News-to-Biz PoC"
+requires-python = ">=3.11"
+dependencies = [
+  "apscheduler>=3.10.4",
+  "croniter>=2.0.5",
+  "feedparser>=6.0.11",
+  "httpx>=0.27.0",
+]
+
+[tool.setuptools.packages.find]
+include = ["n2b_collector*"]

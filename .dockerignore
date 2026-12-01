@@ -1,0 +1,9 @@
+**/node_modules
+**/dist
+**/__pycache__
+**/.ruff_cache
+**/*.egg-info
+.git
+tests/e2e/screenshots
+fixtures/sample_docs
+.env

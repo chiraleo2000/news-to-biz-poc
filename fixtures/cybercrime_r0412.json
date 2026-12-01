@@ -1,0 +1,17 @@
+{
+  "fixture_id": "R-0412",
+  "source_id": "SRC-NEWS-03",
+  "type": "news",
+  "bucket": "policy",
+  "url": "https://news.example.th/0412?utm_source=demo",
+  "origin_key": "R-0412",
+  "title": "ดศ. มอบ สกมช. เป็นเจ้าภาพรับมือ Deepfake เริ่มนำร่อง 1 ก.พ. 2570",
+  "published_at": "2026-11-29",
+  "event_date": "2027-02-01",
+  "effective_date": "2027-02-01",
+  "date_precision": "day",
+  "content_type": "text/html",
+  "text": "<html><body><h1>ดศ. มอบ สกมช. เป็นเจ้าภาพรับมือ Deepfake</h1><p>กระทรวงดิจิทัลเพื่อเศรษฐกิจและสังคม (ดศ.) มอบหมายให้สำนักงานคณะกรรมการการรักษาความมั่นคงปลอดภัยไซเบอร์แห่งชาติ (สกมช.) เป็นเจ้าภาพหลักในการพัฒนาระบบเฝ้าระวังและตรวจจับภัยคุกคาม Deepfake และ Scammer เริ่มนำร่องวันที่ 1 กุมภาพันธ์ พ.ศ. 2570 เพื่อรองรับแผนความมั่นคงไซเบอร์แห่งชาติ</p></body></html>",
+  "idempotency_key": "fixture-r-0412-v1",
+  "is_counter_evidence": false
+}
