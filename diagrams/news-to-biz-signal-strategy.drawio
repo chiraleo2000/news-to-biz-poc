@@ -1,0 +1,141 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mxfile host="app.diagrams.net" modified="2026-11-30T10:32:00.000Z" agent="Gemini" version="24.7.17" type="device">
+  <diagram id="news-to-biz-signal-strategy" name="News-to-Biz Signal Strategy">
+    <mxGraphModel dx="1422" dy="794" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1600" pageHeight="900" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+
+        <!-- ==================== HEADER SECTION ==================== -->
+        <mxCell id="main_title" value="&lt;b&gt;News-to-Biz&lt;/b&gt;" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=64;fontColor=#0B2239;fontFamily=Sarabun,Prompt,Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="450" y="14" width="700" height="76" as="geometry" />
+        </mxCell>
+
+        <mxCell id="subtitle" value="&lt;b&gt;จากข่าวและเทรนด์สู่โอกาสทางธุรกิจของ Betimes&lt;/b&gt;" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=28;fontColor=#0B2239;fontFamily=Sarabun,Prompt,Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="340" y="92" width="920" height="44" as="geometry" />
+        </mxCell>
+
+        <mxCell id="top_line_left" value="" style="endArrow=none;html=1;rounded=1;strokeColor=#FDB813;strokeWidth=5;" edge="1" parent="1">
+          <mxGeometry width="50" height="50" relative="1" as="geometry">
+            <mxPoint x="190" y="114" />
+            <mxPoint x="325" y="114" />
+          </mxGeometry>
+        </mxCell>
+
+        <mxCell id="top_line_right" value="" style="endArrow=none;html=1;rounded=1;strokeColor=#FDB813;strokeWidth=5;" edge="1" parent="1">
+          <mxGeometry width="50" height="50" relative="1" as="geometry">
+            <mxPoint x="1275" y="114" />
+            <mxPoint x="1410" y="114" />
+          </mxGeometry>
+        </mxCell>
+
+        <!-- ==================== LEFT CARD: ข้อมูลจากภายนอก ==================== -->
+        <mxCell id="left_card_bg" value="" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#0B2239;strokeWidth=2.5;arcSize=10;" vertex="1" parent="1">
+          <mxGeometry x="25" y="215" width="375" height="300" as="geometry" />
+        </mxCell>
+        <mxCell id="left_card_hdr" value="&lt;b&gt;ข้อมูลจากภายนอก&lt;/b&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#0B2239;strokeColor=#0B2239;strokeWidth=1;fontSize=25;fontColor=#FFFFFF;arcSize=14;fontFamily=Sarabun,Prompt,Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="25" y="215" width="375" height="76" as="geometry" />
+        </mxCell>
+        <mxCell id="left_card_body" value="&lt;div style=&quot;line-height: 1.75;&quot;&gt;&lt;b&gt;ข่าว • เทรนด์ • Agenda&lt;br&gt;นโยบาย • กฎหมาย • งบประมาณ&lt;br&gt;เทคโนโลยีและตลาด&lt;/b&gt;&lt;/div&gt;" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=20;fontColor=#0B2239;fontFamily=Sarabun,Prompt,Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="35" y="300" width="355" height="205" as="geometry" />
+        </mxCell>
+
+        <!-- ==================== RIGHT CARD: ฐานของ Betimes ==================== -->
+        <mxCell id="right_card_bg" value="" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#0B2239;strokeWidth=2.5;arcSize=10;" vertex="1" parent="1">
+          <mxGeometry x="1200" y="215" width="375" height="300" as="geometry" />
+        </mxCell>
+        <mxCell id="right_card_hdr" value="&lt;b&gt;ฐานของ Betimes&lt;/b&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#0B2239;strokeColor=#0B2239;strokeWidth=1;fontSize=25;fontColor=#FFFFFF;arcSize=14;fontFamily=Sarabun,Prompt,Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="1200" y="215" width="375" height="76" as="geometry" />
+        </mxCell>
+        <mxCell id="right_card_body" value="&lt;div style=&quot;line-height: 1.6;&quot;&gt;&lt;b&gt;Domain • หน่วยงาน&lt;br&gt;กฎหมายที่โฟกัส&lt;br&gt;Presales • Postsales&lt;br&gt;ความสามารถและพาร์ตเนอร์&lt;/b&gt;&lt;/div&gt;" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=20;fontColor=#0B2239;fontFamily=Sarabun,Prompt,Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="1210" y="298" width="355" height="210" as="geometry" />
+        </mxCell>
+
+        <!-- ==================== CENTER CONTAINER: วิเคราะห์และสังเคราะห์ ==================== -->
+        <mxCell id="center_outer" value="" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#FDB813;strokeWidth=4;arcSize=7;" vertex="1" parent="1">
+          <mxGeometry x="435" y="168" width="730" height="444" as="geometry" />
+        </mxCell>
+        <mxCell id="center_hdr" value="&lt;b&gt;วิเคราะห์และสังเคราะห์&lt;/b&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#07685B;strokeColor=none;fontSize=27;fontColor=#FFFFFF;arcSize=14;fontFamily=Sarabun,Prompt,Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="437" y="170" width="726" height="62" as="geometry" />
+        </mxCell>
+
+        <!-- Inner Amber Box: SIGNAL -->
+        <mxCell id="signal_box" value="" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FDB813;strokeColor=none;arcSize=6;" vertex="1" parent="1">
+          <mxGeometry x="452" y="244" width="696" height="310" as="geometry" />
+        </mxCell>
+        <mxCell id="signal_title" value="&lt;b&gt;SIGNAL | สัญญาณที่จับต้องได้&lt;/b&gt;" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=34;fontColor=#0B2239;fontFamily=Sarabun,Prompt,Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="462" y="254" width="676" height="48" as="geometry" />
+        </mxCell>
+        <mxCell id="signal_subtitle" value="&lt;b&gt;หลักฐานที่ทำให้เราประเมินโอกาสเปลี่ยนไป&lt;/b&gt;" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=24;fontColor=#0B2239;fontFamily=Sarabun,Prompt,Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="462" y="302" width="676" height="38" as="geometry" />
+        </mxCell>
+
+        <mxCell id="signal_divider" value="" style="endArrow=none;html=1;rounded=0;strokeColor=#FFFFFF;strokeWidth=2.5;" edge="1" parent="1">
+          <mxGeometry width="50" height="50" relative="1" as="geometry">
+            <mxPoint x="475" y="348" />
+            <mxPoint x="1125" y="348" />
+          </mxGeometry>
+        </mxCell>
+
+        <mxCell id="signal_bullets" value="&lt;div style=&quot;line-height: 1.55;&quot;&gt;&lt;b&gt;• แต่งตั้งหน่วยงานหรือผู้รับผิดชอบ&lt;br&gt;• กำหนดวันเริ่มใช้หรือเส้นตาย&lt;br&gt;• ตั้งงบนำร่องหรือเริ่มจัดสรรงบ&lt;br&gt;• พบโจทย์เดียวกันจากหลายหน่วยงาน&lt;/b&gt;&lt;/div&gt;" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=23;fontColor=#0B2239;fontFamily=Sarabun,Prompt,Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="520" y="358" width="580" height="186" as="geometry" />
+        </mxCell>
+
+        <!-- Bottom Caption inside Center Container -->
+        <mxCell id="center_footer_text" value="&lt;b&gt;เชื่อมโยงผลกระทบ → ตั้งสมมติฐานโอกาส&lt;/b&gt;" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=23;fontColor=#07685B;fontFamily=Sarabun,Prompt,Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="452" y="560" width="696" height="44" as="geometry" />
+        </mxCell>
+
+        <!-- ==================== BLOCK ARROWS ==================== -->
+        <mxCell id="arrow_left_in" value="" style="shape=singleArrow;whiteSpace=wrap;html=1;arrowWidth=0.45;arrowSize=0.48;fillColor=#07685B;strokeColor=none;" vertex="1" parent="1">
+          <mxGeometry x="401" y="345" width="33" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="arrow_right_in" value="" style="shape=singleArrow;direction=west;whiteSpace=wrap;html=1;arrowWidth=0.45;arrowSize=0.48;fillColor=#07685B;strokeColor=none;" vertex="1" parent="1">
+          <mxGeometry x="1166" y="345" width="33" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="arrow_down_out" value="" style="shape=singleArrow;direction=south;whiteSpace=wrap;html=1;arrowWidth=0.45;arrowSize=0.48;fillColor=#07685B;strokeColor=none;" vertex="1" parent="1">
+          <mxGeometry x="778" y="613" width="44" height="34" as="geometry" />
+        </mxCell>
+
+        <!-- ==================== VALIDATION BANNER ==================== -->
+        <mxCell id="validation_bar" value="&lt;b&gt;ตรวจสอบกับลูกค้า • เจ้าของปัญหา • จังหวะ • งบ • ทางเข้าของ Betimes&lt;/b&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#0B2239;strokeColor=none;fontSize=27;fontColor=#FFFFFF;arcSize=18;fontFamily=Sarabun,Prompt,Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="25" y="648" width="1550" height="68" as="geometry" />
+        </mxCell>
+
+        <!-- ==================== 4 ACTION PILLS ==================== -->
+        <mxCell id="pill_1" value="&lt;b&gt;ต่อยอดงานเดิม&lt;/b&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#07685B;strokeColor=none;fontSize=27;fontColor=#FFFFFF;arcSize=24;fontFamily=Sarabun,Prompt,Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="25" y="728" width="377" height="84" as="geometry" />
+        </mxCell>
+        <mxCell id="pill_2" value="&lt;b&gt;เสนอโครงการใหม่&lt;/b&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FDB813;strokeColor=none;fontSize=27;fontColor=#0B2239;arcSize=24;fontFamily=Sarabun,Prompt,Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="416" y="728" width="377" height="84" as="geometry" />
+        </mxCell>
+        <mxCell id="pill_3" value="&lt;b&gt;สร้างบริการขายซ้ำ&lt;/b&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#07685B;strokeColor=none;fontSize=27;fontColor=#FFFFFF;arcSize=24;fontFamily=Sarabun,Prompt,Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="807" y="728" width="377" height="84" as="geometry" />
+        </mxCell>
+        <mxCell id="pill_4" value="&lt;b&gt;สำรวจธุรกิจใหม่&lt;/b&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FDB813;strokeColor=none;fontSize=27;fontColor=#0B2239;arcSize=24;fontFamily=Sarabun,Prompt,Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="1198" y="728" width="377" height="84" as="geometry" />
+        </mxCell>
+
+        <!-- ==================== BOTTOM FEEDBACK LOOP FOOTER ==================== -->
+        <mxCell id="bottom_line_left" value="" style="endArrow=none;html=1;rounded=1;strokeColor=#FDB813;strokeWidth=5;" edge="1" parent="1">
+          <mxGeometry width="50" height="50" relative="1" as="geometry">
+            <mxPoint x="40" y="854" />
+            <mxPoint x="200" y="854" />
+          </mxGeometry>
+        </mxCell>
+
+        <mxCell id="bottom_footer_text" value="&lt;b&gt;ติดตามสัญญาณที่ยังไม่พร้อม • นำผลตรวจสอบกลับไปอัปเดตฐานของ Betimes&lt;/b&gt;" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=24;fontColor=#0B2239;fontFamily=Sarabun,Prompt,Helvetica;" vertex="1" parent="1">
+          <mxGeometry x="210" y="832" width="1180" height="44" as="geometry" />
+        </mxCell>
+
+        <mxCell id="bottom_line_right" value="" style="endArrow=none;html=1;rounded=1;strokeColor=#FDB813;strokeWidth=5;" edge="1" parent="1">
+          <mxGeometry width="50" height="50" relative="1" as="geometry">
+            <mxPoint x="1400" y="854" />
+            <mxPoint x="1560" y="854" />
+          </mxGeometry>
+        </mxCell>
+
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

@@ -1,0 +1,16 @@
+# สารบัญภาพ
+
+- [กรอบหลัก](diagrams/01-framework.png)
+- [เน้น Signal](diagrams/02-signal-highlight.png)
+- [Signal ที่จับต้องได้](diagrams/03-signal-examples.png)
+- [Known และ Unknown Discovery](diagrams/04-unknown-discovery.png)
+- [สถาปัตยกรรมพร้อม Data Owner และ Dify](diagrams/05-system-architecture.png)
+- [รุ่นเพิ่มเส้นจัดเก็บ](diagrams/06-data-architecture.png)
+- [สถาปัตยกรรมกราฟฉบับรวม](diagrams/07-architecture-graph-blueprint.png)
+- [รุ่นปรับเส้นข้อมูล](diagrams/08-architecture-storage-revision.png)
+- [ถังแยกรายถัง](diagrams/09-buckets-wide.png)
+- [ถังแยกกับ Evidence Assembly](diagrams/10-buckets-wide-evidence-revision.png)
+- [ปรับกลับเป็นสี่โซน](diagrams/11-four-zone-discovery.png)
+- [กลุ่มถังแบบย่อในภาพสี่โซน](diagrams/12-three-source-knowledge-pipeline.png)
+- [PoC รุ่นแรก](diagrams/13-poc-first-layout.png)
+- [PoC รุ่นปรับคำกำกับ](diagrams/14-poc-architecture.png)
