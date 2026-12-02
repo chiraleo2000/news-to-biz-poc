@@ -180,3 +180,31 @@ def rerank(query: str, items: list[dict[str, Any]], text_key: str, *, top_n: int
         it["rerank_score"] = round(scores.get(i, 0.0), 3)
     items = sorted(items, key=lambda it: (it["rerank_score"], it.get("fused_score", 0.0)), reverse=True)
     return items[:top_n]
+
+
+# ----------------------------------------------------------------- internal-record indexing
+def internal_record_text(title: str | None, fields: dict[str, Any] | None, content: str | None = None) -> str:
+    """Searchable text for an internal DB record (title + structured fields + optional body)."""
+    parts = [title or "", json.dumps(fields or {}, ensure_ascii=False), content or ""]
+    return " ".join(p for p in parts if p).strip()
+
+
+def index_internal_record(cur, record_id: str, text: str) -> None:
+    """Fill the BM25 `tokens` and pgvector `embedding` columns so internal_search can find the record."""
+    vec = format_pgvector(embed_query(text[:1800] or record_id))
+    cur.execute(
+        "UPDATE internal_records SET tokens = to_tsvector('simple', %s), embedding = %s::vector WHERE record_id = %s",
+        (tokenize_for_tsvector(text), vec, record_id),
+    )
+
+
+def backfill_internal_index(cur, limit: int = 500) -> int:
+    """Index seeded / legacy internal records that have no embedding yet. Returns the number indexed."""
+    cur.execute(
+        "SELECT record_id, title, fields FROM internal_records WHERE embedding IS NULL ORDER BY created_at LIMIT %s",
+        (limit,),
+    )
+    rows = cur.fetchall()
+    for row in rows:
+        index_internal_record(cur, row["record_id"], internal_record_text(row["title"], row["fields"]))
+    return len(rows)

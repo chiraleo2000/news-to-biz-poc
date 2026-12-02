@@ -12,6 +12,7 @@ from bs4 import BeautifulSoup
 
 from n2b_shared.config import get_settings
 from n2b_shared.providers.base import FetchResult
+from n2b_shared.providers.netguard import guarded_client
 
 _LOCK = threading.Lock()
 _LAST_HIT: dict[str, float] = {}
@@ -55,6 +56,12 @@ def _allowed(url: str, client: httpx.Client) -> bool:
     return parser.can_fetch(_UA, url)
 
 
+def _client(timeout: float) -> httpx.Client:
+    if getattr(get_settings(), "FETCH_ALLOW_PRIVATE", False):
+        return httpx.Client(follow_redirects=True, timeout=timeout, headers={"User-Agent": _UA})
+    return guarded_client(follow_redirects=True, timeout=timeout, headers={"User-Agent": _UA})
+
+
 def fetch_http_bs4(url: str) -> FetchResult:
     settings = get_settings()
     max_bytes = int(getattr(settings, "FETCH_MAX_BYTES", 2_000_000))
@@ -63,7 +70,7 @@ def fetch_http_bs4(url: str) -> FetchResult:
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise ValueError("Only http/https URLs are supported")
     _host_gap(parsed.netloc)
-    with httpx.Client(follow_redirects=True, timeout=timeout, headers={"User-Agent": _UA}) as client:
+    with _client(timeout) as client:
         if not _allowed(url, client):
             raise PermissionError(f"robots.txt disallows {url}")
         resp = client.get(url)

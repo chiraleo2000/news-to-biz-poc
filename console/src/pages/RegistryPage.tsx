@@ -18,6 +18,30 @@ interface ProposalRow {
   status: string;
 }
 
+interface PendingSynonym {
+  synonym_id: string;
+  keyword_term: string;
+  term: string;
+  lang: string;
+  origin: string;
+  status: string;
+}
+
+interface CandidateRow {
+  term: string;
+  bucket: string;
+  doc_count: number;
+  score: number;
+}
+
+interface ClusterRow {
+  cluster_id: string;
+  name: string;
+  bucket: string;
+  terms: string[];
+  merge_suggestions: string[][];
+}
+
 interface TaggedRow {
   raw_id: string;
   title: string | null;
@@ -54,6 +78,10 @@ export const RegistryPage: React.FC<{ actor: AuthUser }> = ({ actor }) => {
   const [proposals, setProposals] = useState<ProposalRow[]>([]);
   const [tagged, setTagged] = useState<TaggedRow[]>([]);
   const [ontology, setOntology] = useState<OntologyData["active"]>(null);
+  const [pendingSyn, setPendingSyn] = useState<PendingSynonym[]>([]);
+  const [candidates, setCandidates] = useState<CandidateRow[]>([]);
+  const [clusters, setClusters] = useState<ClusterRow[]>([]);
+  const [lastRounds, setLastRounds] = useState<Record<string, unknown>>({});
   const [relThresh, setRelThresh] = useState(0.35);
   const [simThresh, setSimThresh] = useState(65);
   const [term, setTerm] = useState("");
@@ -64,7 +92,7 @@ export const RegistryPage: React.FC<{ actor: AuthUser }> = ({ actor }) => {
 
   const load = async () => {
     try {
-      const [kw, pr, ont, tg, st] = await Promise.all([
+      const [kw, pr, ont, tg, st, syn, cand, clu, rounds] = await Promise.all([
         apiFetch<KeywordRow[]>("/v1/keywords", actor),
         apiFetch<ProposalRow[]>("/v1/keywords/proposals", actor),
         apiFetch<OntologyData>("/v1/ontology", actor),
@@ -73,11 +101,19 @@ export const RegistryPage: React.FC<{ actor: AuthUser }> = ({ actor }) => {
           "/v1/pipeline/settings",
           actor
         ),
+        apiFetch<PendingSynonym[]>("/v1/synonyms?status_filter=pending", actor),
+        apiFetch<CandidateRow[]>("/v1/keywords/candidates?limit=50", actor),
+        apiFetch<ClusterRow[]>("/v1/keywords/clusters", actor),
+        apiFetch<Record<string, unknown>>("/v1/keywords/rounds", actor),
       ]);
+      setLastRounds(rounds ?? {});
       setKeywords(kw);
       setProposals(pr);
       setOntology(ont.active);
       setTagged(tg);
+      setPendingSyn(syn);
+      setCandidates(cand);
+      setClusters(clu);
       if (st?.value) {
         setRelThresh(st.value.relevance_threshold);
         setSimThresh(st.value.similarity_threshold_pct);
@@ -154,6 +190,27 @@ export const RegistryPage: React.FC<{ actor: AuthUser }> = ({ actor }) => {
       await load();
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "Decision failed");
+    }
+  };
+
+  const handleRound = async (round: "expand" | "organize") => {
+    setError(null);
+    try {
+      await apiFetch("/v1/keywords/rounds", actor, { method: "POST", body: JSON.stringify({ round }) });
+      setNotice(round === "expand" ? "สั่งรอบขยายคำพ้องแล้ว ผลจะเข้าคิวรออนุมัติ" : "สั่งรอบจัดระเบียบคำสำคัญแล้ว");
+      setTimeout(() => void load(), 6000);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Round failed");
+    }
+  };
+
+  const handleSynonym = async (id: string, decision: "approve" | "reject") => {
+    setError(null);
+    try {
+      await apiFetch(`/v1/synonyms/${id}/decision`, actor, { method: "POST", body: JSON.stringify({ decision }) });
+      await load();
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Synonym decision failed");
     }
   };
 
@@ -371,6 +428,92 @@ export const RegistryPage: React.FC<{ actor: AuthUser }> = ({ actor }) => {
         </div>
       </div>
 
+      {/* Step 3 rounds: synonyms, candidates, clusters */}
+      <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm" data-testid="keyword-rounds">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+          <h3 className="flex items-center gap-2 text-base font-semibold text-slate-900">
+            <Sparkles className="h-4 w-4 text-indigo-500" />
+            รอบขยายคำพ้อง · ตัวเลือกคำใหม่ · กลุ่มคำสำคัญ
+          </h3>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              disabled={!canEdit}
+              data-testid="run-round-expand"
+              onClick={() => void handleRound("expand")}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium disabled:opacity-40"
+            >
+              รันขยายคำพ้อง
+            </button>
+            <button
+              type="button"
+              disabled={!canEdit}
+              data-testid="run-round-organize"
+              onClick={() => void handleRound("organize")}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium disabled:opacity-40"
+            >
+              รันจัดระเบียบ
+            </button>
+            <button
+              type="button"
+              data-testid="refresh-rounds"
+              onClick={() => void load()}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium"
+            >
+              รีเฟรช
+            </button>
+          </div>
+        </div>
+        <div data-testid="last-rounds" className="mb-3 text-xs text-slate-500">
+          {Object.keys(lastRounds).length === 0
+            ? "ยังไม่มีรอบที่ทำงานเสร็จ"
+            : Object.entries(lastRounds).map(([name, v]) => (
+                <span key={name} className="mr-4">
+                  รอบ {name}: {String((v as { at?: string })?.at ?? "-")}
+                </span>
+              ))}
+        </div>
+        <div className="grid gap-4 lg:grid-cols-3">
+          <div data-testid="synonym-pending-list" className="space-y-2 text-xs">
+            <div className="font-semibold text-slate-700">คำพ้องรออนุมัติ ({pendingSyn.length})</div>
+            {pendingSyn.map((s) => (
+              <div key={s.synonym_id} className="flex items-center justify-between gap-2 rounded border border-slate-200 bg-slate-50 px-2 py-1.5">
+                <span>
+                  <strong>{s.term}</strong> → {s.keyword_term} <span className="text-slate-400">({s.origin})</span>
+                </span>
+                <span className="flex gap-1">
+                  <button type="button" disabled={!canEdit} data-testid={`approve-synonym-${s.synonym_id}`} onClick={() => void handleSynonym(s.synonym_id, "approve")} className="rounded bg-emerald-600 px-2 py-0.5 text-white disabled:opacity-40">อนุมัติ</button>
+                  <button type="button" disabled={!canEdit} onClick={() => void handleSynonym(s.synonym_id, "reject")} className="rounded border px-2 py-0.5 disabled:opacity-40">ปฏิเสธ</button>
+                </span>
+              </div>
+            ))}
+            {pendingSyn.length === 0 && <p className="text-slate-400">ยังไม่มีคำพ้องใหม่</p>}
+          </div>
+          <div data-testid="keyword-candidates-list" className="space-y-1 text-xs">
+            <div className="font-semibold text-slate-700">ตัวเลือกคำสำคัญจากข่าว ({candidates.length})</div>
+            <div className="flex flex-wrap gap-1.5">
+              {candidates.map((c) => (
+                <span key={c.term} className="rounded bg-violet-50 px-2 py-0.5 text-violet-900">
+                  {c.term} ×{c.doc_count}
+                </span>
+              ))}
+            </div>
+            {candidates.length === 0 && <p className="text-slate-400">ยังไม่มีตัวเลือก</p>}
+          </div>
+          <div data-testid="keyword-clusters-list" className="space-y-2 text-xs">
+            <div className="font-semibold text-slate-700">กลุ่มคำสำคัญ ({clusters.length})</div>
+            {clusters.map((c) => (
+              <div key={c.cluster_id} className="rounded border border-slate-200 bg-slate-50 px-2 py-1.5">
+                <div className="font-medium">
+                  {c.name} <span className="text-slate-400">· {c.bucket}</span>
+                </div>
+                <div className="text-slate-600">{c.terms.join(", ")}</div>
+              </div>
+            ))}
+            {clusters.length === 0 && <p className="text-slate-400">ยังไม่มีกลุ่ม</p>}
+          </div>
+        </div>
+      </div>
       {/* Approved Keywords */}
       <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
         <h3 className="mb-4 text-base font-semibold text-slate-900">ทะเบียนคำสำคัญและคำพ้อง (KW-01)</h3>

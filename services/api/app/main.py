@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from n2b_shared.config import get_settings
-from n2b_shared.db import run_migrations
+from n2b_shared.db import get_conn, run_migrations
 from n2b_shared.neo4j_init import init_neo4j
 from n2b_shared.queue import (
     GROUP_ANALYZE,
@@ -22,6 +22,7 @@ from n2b_shared.queue import (
     ensure_group,
     get_redis,
 )
+from n2b_shared.retrieval import backfill_internal_index
 from n2b_shared.storage import ensure_buckets
 
 from .routers import admin, auth_router, health, ingest, internal_db, jobs, pipeline, sibling, tools
@@ -62,6 +63,13 @@ async def lifespan(_app: FastAPI):
 
     init_neo4j()
     seed_defaults()
+    try:
+        with get_conn() as conn, conn.cursor() as cur:
+            indexed = backfill_internal_index(cur)
+            conn.commit()
+        logger.info("Internal DB records indexed for hybrid search: %s", indexed)
+    except Exception as exc:
+        logger.warning("Internal index backfill skipped: %s", exc)
     yield
 
 

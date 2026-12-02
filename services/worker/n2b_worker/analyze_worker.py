@@ -24,8 +24,11 @@ from n2b_shared.queue import (
     xadd_json,
     xreadgroup_json,
 )
+from n2b_shared.retrieval import internal_search
 from n2b_shared.storage import ensure_buckets, put_json
 from psycopg.types.json import Jsonb
+
+from .graph_quality import locate_quote, resolve_entities, split_edges_by_quote
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger(__name__)
@@ -56,6 +59,7 @@ _SQL_RAW_BY_ID = "SELECT * FROM raw_records WHERE raw_id = %s"
 _TH_EVIDENCE = "หลักฐาน"
 _TH_PROJECT = "โครงการ"
 _TH_PILOT = "นำร่อง"
+_TH_NEW_PROJECT = "โครงการใหม่"
 _FIT_TOKENS = (
     "deepfake",
     "สกมช.",
@@ -126,32 +130,48 @@ def _nodes_from_bedrock(nodes_in: list[Any], bucket: Any) -> dict[str, dict[str,
     return nodes_map
 
 
+_MAX_QUOTE_SPANS = 8
+
+
+def _edge_endpoints(edge: dict[str, Any], nodes_map: dict[str, dict[str, Any]]) -> tuple[str, str, str] | None:
+    source = _safe_graph_id(str(edge.get("from") or ""), "")
+    target = _safe_graph_id(str(edge.get("to") or ""), "")
+    if source not in nodes_map or target not in nodes_map or source == target:
+        return None
+    relation = str(edge.get("rel") or "RELATED_TO")
+    if relation not in _ALLOWED_REL or not _REL_RE.fullmatch(relation):
+        relation = "RELATED_TO"
+    return source, relation, target
+
+
 def _edges_from_bedrock(
     edges_in: list[Any],
     nodes_map: dict[str, dict[str, Any]],
-    evidence_id: str,
-) -> tuple[list[dict[str, Any]], str]:
-    quote = ""
+    raw_id: str,
+    text: str,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Build edges plus one evidence span per distinct verified quote (span 1 is the doc-level fallback)."""
+    doc_ev = f"EV-{raw_id}-1"
     edges: list[dict[str, Any]] = []
+    spans: list[dict[str, Any]] = []
+    span_ids: dict[str, str] = {}
     for edge in edges_in:
-        if not isinstance(edge, dict):
+        parts = _edge_endpoints(edge, nodes_map) if isinstance(edge, dict) else None
+        if parts is None:
             continue
-        source = _safe_graph_id(str(edge.get("from") or ""), "")
-        target = _safe_graph_id(str(edge.get("to") or ""), "")
-        relation = str(edge.get("rel") or "RELATED_TO")
-        if source not in nodes_map or target not in nodes_map or source == target:
-            continue
-        if relation not in _ALLOWED_REL or not _REL_RE.fullmatch(relation):
-            relation = "RELATED_TO"
-        edge_quote = str(edge.get("quote") or "").strip()
-        if edge_quote and not quote:
-            quote = edge_quote[:180]
-        edges.append({"from": source, "rel": relation, "to": target, "evidence": evidence_id})
-    return edges, quote
+        quote = str(edge.get("quote") or "").strip()[:180]
+        ev_id = span_ids.get(quote, doc_ev)
+        if quote and quote not in span_ids and len(span_ids) < _MAX_QUOTE_SPANS:
+            ev_id = f"EV-{raw_id}-{len(span_ids) + 2}"
+            span_ids[quote] = ev_id
+            start, end = locate_quote(quote, text)
+            spans.append({"id": ev_id, "doc_id": raw_id, "page": 1, "start": start, "end": end, "quote": quote})
+        edges.append({"from": parts[0], "rel": parts[1], "to": parts[2], "evidence": ev_id})
+    return edges, spans
 
 
 def _normalize_bedrock_graph(
-    rec: dict[str, Any], data: dict[str, Any]
+    rec: dict[str, Any], data: dict[str, Any], rejected: list[dict[str, Any]] | None = None
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]] | None:
     raw_id = rec["raw_id"]
     nodes_in = data.get("nodes")
@@ -161,45 +181,58 @@ def _normalize_bedrock_graph(
     if not nodes_map:
         return None
 
-    evidence_id = f"EV-{raw_id}-1"
-    edges_in = data.get("edges") if isinstance(data.get("edges"), list) else []
-    edges, quote = _edges_from_bedrock(edges_in, nodes_map, evidence_id)
-    if not quote:
-        quote = (rec.get("text_normalized") or "")[:160]
-    evidence_spans = [
-        {
-            "id": evidence_id,
-            "doc_id": raw_id,
-            "page": 1,
-            "start": 0,
-            "end": len(quote),
-            "quote": quote,
-        }
-    ]
-    return list(nodes_map.values()), edges, evidence_spans
+    text = rec.get("text_normalized") or ""
+    edges_raw = data.get("edges") if isinstance(data.get("edges"), list) else []
+    verified, bad = split_edges_by_quote(edges_raw, text)
+    if rejected is not None:
+        rejected.extend(bad)
+    edges, quote_spans = _edges_from_bedrock(verified, nodes_map, raw_id, text)
+    doc_quote = text[:160]
+    doc_span = {"id": f"EV-{raw_id}-1", "doc_id": raw_id, "page": 1, "start": 0, "end": len(doc_quote), "quote": doc_quote}
+    return list(nodes_map.values()), edges, [doc_span, *quote_spans]
+
+
+def _bedrock_graph_json(user: str, raw_id: Any) -> dict[str, Any] | None:
+    from n2b_shared.bedrock import converse_text, extract_json_object
+
+    try:
+        return extract_json_object(converse_text(system=_GRAPH_SYSTEM, user=user, temperature=0.1))
+    except Exception:
+        logger.exception("Bedrock graph extraction failed for %s", raw_id)
+        return None
 
 
 def _extract_with_bedrock(
     rec: dict[str, Any],
+    rejected: list[dict[str, Any]] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]] | None:
     settings = get_settings()
     if settings.LLM_PROVIDER.strip().lower() != "bedrock":
         return None
-    from n2b_shared.bedrock import bedrock_configured, converse_text, extract_json_object
+    from n2b_shared.bedrock import bedrock_configured
 
     if not bedrock_configured():
         logger.error("LLM_PROVIDER=bedrock but no Bedrock credentials are set")
         return None
-    text = (rec.get("text_normalized") or "")[:8000]
+    full_text = rec.get("text_normalized") or ""
     title = rec.get("title") or rec["raw_id"]
-    user = f"Title: {title}\nType: {rec.get('type')}\nBucket: {rec.get('bucket')}\n\nDocument:\n{text}"
-    try:
-        raw = converse_text(system=_GRAPH_SYSTEM, user=user, temperature=0.1)
-        parsed = extract_json_object(raw)
-    except Exception:
-        logger.exception("Bedrock graph extraction failed for %s", rec.get("raw_id"))
+    user = f"Title: {title}\nType: {rec.get('type')}\nBucket: {rec.get('bucket')}\n\nDocument:\n{full_text[:8000]}"
+    parsed = _bedrock_graph_json(user, rec.get("raw_id"))
+    if parsed is None:
         return None
-    normalized = _normalize_bedrock_graph(rec, parsed)
+    # Quote gate: every evidence quote must be found in the source. One corrective retry, then quarantine.
+    edges_raw = parsed.get("edges") if isinstance(parsed.get("edges"), list) else []
+    _, bad = split_edges_by_quote(edges_raw, full_text)
+    if bad:
+        listed = "; ".join(str(e.get("quote"))[:80] for e in bad[:5])
+        logger.warning("Step 4 %s: %d edge quotes not in source, retrying", rec["raw_id"], len(bad))
+        retry = _bedrock_graph_json(
+            f"{user}\n\nYour previous answer used quotes that do not appear verbatim in the document: {listed}.\n"
+            "Return the JSON again. Copy every quote exactly from the document, or omit that relation.",
+            rec.get("raw_id"),
+        )
+        parsed = retry or parsed
+    normalized = _normalize_bedrock_graph(rec, parsed, rejected)
     if normalized is None:
         logger.warning("Bedrock graph for %s had no usable nodes", rec.get("raw_id"))
         return None
@@ -254,8 +287,10 @@ def _catalog_edges(ids: set[str], ev_id: str, *, counter: bool) -> list[dict[str
     return edges
 
 
-def _extract_entities_and_edges(rec: dict[str, Any]) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
-    bedrock_graph = _extract_with_bedrock(rec)
+def _extract_entities_and_edges(
+    rec: dict[str, Any], rejected: list[dict[str, Any]] | None = None
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    bedrock_graph = _extract_with_bedrock(rec, rejected)
     if bedrock_graph is not None:
         return bedrock_graph
 
@@ -377,6 +412,43 @@ def _project_to_neo4j(rec: dict[str, Any], nodes: list[dict[str, Any]], edges: l
             ).consume()
 
 
+def _known_graph_entities() -> list[dict[str, Any]]:
+    """Entities already in the graph (canonical targets for entity resolution)."""
+    try:
+        driver = get_neo4j_driver()
+        with driver, driver.session() as session:
+            res = session.run(
+                "MATCH (n:Entity) WHERE n.name IS NOT NULL "
+                "RETURN n.canonical_id AS canonical_id, n.name AS name, n.entity_class AS entity_class LIMIT 5000"
+            )
+            return [dict(r) for r in res]
+    except Exception as exc:
+        logger.warning("Entity resolution: graph lookup skipped (%s)", exc)
+        return []
+
+
+def _resolve_graph_entities(
+    nodes: list[dict[str, Any]], edges: list[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, str]]]:
+    nodes, edges, merges = resolve_entities(nodes, edges, _known_graph_entities(), _ENTITY_CATALOG)
+    for m in merges:
+        logger.info("Entity resolution: %s -> %s (%s, %s)", m["from"], m["to"], m["name"], m["how"])
+    return nodes, edges, merges
+
+
+def _quarantine_rejected_edges(cur, raw_id: str, rejected: list[dict[str, Any]]) -> None:
+    if not rejected:
+        return
+    cur.execute(
+        """
+        INSERT INTO quarantine (quarantine_id, raw_id, step, reason, payload, status)
+        VALUES (%s, %s, 4, 'Edge evidence quote not found in source text', %s, 'open')
+        ON CONFLICT (quarantine_id) DO UPDATE SET payload = EXCLUDED.payload
+        """,
+        (f"Q4-{raw_id}", raw_id, Jsonb({"rejected_edges": rejected[:20]})),
+    )
+
+
 def _run_step4_graph(raw_id: str) -> None:
     with get_conn() as conn:
         with conn.cursor() as cur:
@@ -385,7 +457,10 @@ def _run_step4_graph(raw_id: str) -> None:
             if not rec:
                 return
 
-            nodes, edges, evidence_spans = _extract_entities_and_edges(rec)
+            rejected: list[dict[str, Any]] = []
+            nodes, edges, evidence_spans = _extract_entities_and_edges(rec, rejected)
+            nodes, edges, merges = _resolve_graph_entities(nodes, edges)
+            _quarantine_rejected_edges(cur, raw_id, rejected)
             for ev in evidence_spans:
                 cur.execute(
                     """
@@ -402,6 +477,8 @@ def _run_step4_graph(raw_id: str) -> None:
                 "nodes": nodes,
                 "edges": edges,
                 "evidence_span": evidence_spans,
+                "entity_resolution": merges,
+                "rejected_edges": len(rejected),
             }
             put_json("structured", f"{raw_id}/graph.json", graph_payload)
 
@@ -543,6 +620,25 @@ def _domain_fit_ids(cur, text_l: str) -> list[str]:
     return domain_fit
 
 
+_SEMANTIC_FIT_MIN = 0.6
+
+
+def _semantic_fit_ids(cur, title: str, text: str) -> list[str]:
+    """Hybrid (BM25 + vector + RRF + LLM rerank) match of the news against presales/postsales/capability."""
+    try:
+        hits = internal_search(cur, f"{title}\n{text[:600]}", ["presales", "postsales", "capability"], limit=3)
+    except Exception:
+        logger.exception("Semantic domain-fit search failed")
+        return []
+    ids: list[str] = []
+    for hit in hits:
+        if float(hit.get("rerank_score") or 0.0) < _SEMANTIC_FIT_MIN:
+            continue
+        fields = hit.get("fields") or {}
+        ids.append(str(fields.get("opp_id") or fields.get("capability_id") or hit["record_id"]))
+    return ids
+
+
 def _signal_type(rec: dict[str, Any], text: str, extra: dict[str, Any]) -> str:
     if extra.get("from_step") == 5:
         return "regulatory_change"
@@ -569,6 +665,9 @@ def _run_step6_signals(raw_id: str, extra: dict[str, Any]) -> None:
             sim_pct = _similarity_pct(cur, raw_id, rec["observed_at"])
             text = rec.get("text_normalized") or ""
             domain_fit = _domain_fit_ids(cur, text.lower())
+            for fid in _semantic_fit_ids(cur, str(rec.get("title") or ""), text):
+                if fid not in domain_fit:
+                    domain_fit.append(fid)
             sig_type = _signal_type(rec, text, extra)
 
             cur.execute("SELECT raw_id FROM raw_records WHERE is_counter_evidence = TRUE")
@@ -635,7 +734,7 @@ def _partner_matches(text: str, partners: list[dict[str, Any]], limit: int = 3) 
 
 
 _POSTSALES_TEXT_CUES = ("ต่อสัญญา", "ต่ออายุ", "บำรุงรักษา", "ลูกค้าเดิม", "renewal", " ma ", "postsales", "post-sales")
-_PRESALES_TEXT_CUES = ("tor", "จัดซื้อ", "จัดจ้าง", "ประกวดราคา", "โครงการใหม่", "เปิดร่าง", "presales", "pre-sales", _TH_PILOT)
+_PRESALES_TEXT_CUES = ("tor", "จัดซื้อ", "จัดจ้าง", "ประกวดราคา", _TH_NEW_PROJECT, "เปิดร่าง", "presales", "pre-sales", _TH_PILOT)
 
 
 def _lane_from_domain_fit(domain_fit: list[Any], text: str) -> tuple[str, str]:
@@ -644,15 +743,15 @@ def _lane_from_domain_fit(domain_fit: list[Any], text: str) -> tuple[str, str]:
     post_cue = any(cue in text_l for cue in _POSTSALES_TEXT_CUES)
     pre_cue = any(cue in text_l for cue in _PRESALES_TEXT_CUES)
     if post_cue != pre_cue:
-        return ("postsales", "ขายซ้ำ") if post_cue else ("presales", "โครงการใหม่")
+        return ("postsales", "ขายซ้ำ") if post_cue else ("presales", _TH_NEW_PROJECT)
     ids = [str(x).lower() for x in domain_fit]
     post_n = sum(1 for i in ids if i.startswith(("post", "cus-")))
     pre_n = sum(1 for i in ids if i.startswith(("pre-", "opp-")))
     if post_n != pre_n:
-        return ("postsales", "ขายซ้ำ") if post_n > pre_n else ("presales", "โครงการใหม่")
+        return ("postsales", "ขายซ้ำ") if post_n > pre_n else ("presales", _TH_NEW_PROJECT)
     if any(i.startswith("cap-") for i in ids) and not (post_n or pre_n):
         return "capability", "ต่อโครงการเดิม"
-    return "presales", "โครงการใหม่"
+    return "presales", _TH_NEW_PROJECT
 
 
 def _load_partner_rows(cur) -> list[dict[str, str]]:

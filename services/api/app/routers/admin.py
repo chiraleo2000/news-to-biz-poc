@@ -6,7 +6,7 @@ import json
 import logging
 import uuid
 from datetime import UTC, datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from n2b_shared.contracts import (
@@ -876,3 +876,110 @@ def decide_keyword_proposal(
         )
         conn.commit()
     return require_row(updated, what="decided keyword proposal")
+
+# --------------------------------------------------------------------------- Step 3 keyword rounds
+ROUND_TRIGGER_KEY = "n2b:keywords:round"
+
+
+class KeywordRoundIn(BaseModel):
+    round: Literal["expand", "organize", "both"] = "both"
+
+
+class SynonymDecisionIn(BaseModel):
+    decision: Literal["approve", "reject"]
+
+
+@router.post("/keywords/rounds", status_code=status.HTTP_202_ACCEPTED)
+def trigger_keyword_round(
+    body: KeywordRoundIn,
+    actor: Annotated[ActorContext, Depends(require_user_or_admin)],
+) -> dict[str, Any]:
+    """Queue a synonym-expansion and/or keyword-organise round for worker-tag."""
+    get_redis().rpush(ROUND_TRIGGER_KEY, body.round)
+    with get_conn() as conn:
+        record_audit_event(
+            conn,
+            actor=actor.actor,
+            role=actor.role,
+            action="trigger_keyword_round",
+            target=body.round,
+            before_state=None,
+            after_state={"queued": True},
+        )
+        conn.commit()
+    return {"queued": True, "round": body.round}
+
+
+@router.get("/keywords/rounds")
+def last_keyword_rounds() -> dict[str, Any]:
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute("SELECT key, value FROM pipeline_settings WHERE key LIKE 'keyword_round_%'")
+        rows = cur.fetchall()
+    return {r["key"].removeprefix("keyword_round_"): r["value"] for r in rows}
+
+
+@router.get("/keywords/clusters")
+def list_keyword_clusters() -> list[dict[str, Any]]:
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute("SELECT * FROM keyword_clusters ORDER BY created_at DESC")
+        return cur.fetchall()
+
+
+@router.get("/keywords/candidates")
+def list_keyword_candidates(limit: int = 100) -> list[dict[str, Any]]:
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute(
+            "SELECT * FROM keyword_candidates ORDER BY doc_count DESC, score DESC LIMIT %s",
+            (max(1, min(limit, 500)),),
+        )
+        return cur.fetchall()
+
+
+@router.get("/synonyms")
+def list_synonyms(status_filter: str | None = None) -> list[dict[str, Any]]:
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT s.*, k.term AS keyword_term
+            FROM synonyms s JOIN keywords k ON k.keyword_id = s.keyword_id
+            WHERE (%s::text IS NULL OR s.status = %s::text)
+            ORDER BY s.created_at DESC
+            """,
+            (status_filter, status_filter),
+        )
+        return cur.fetchall()
+
+
+@router.post(
+    "/synonyms/{synonym_id}/decision",
+    responses={404: {"description": "Synonym not found"}},
+)
+def decide_synonym(
+    synonym_id: str,
+    body: SynonymDecisionIn,
+    actor: Annotated[ActorContext, Depends(require_user_or_admin)],
+) -> dict[str, Any]:
+    """Approve (used by Step 3 matching from the next document) or reject a proposed synonym."""
+    new_status = "approved" if body.decision == "approve" else "rejected"
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT status FROM synonyms WHERE synonym_id = %s", (synonym_id,))
+            before = cur.fetchone()
+            if not before:
+                raise HTTPException(status_code=404, detail="Synonym not found")
+            cur.execute(
+                "UPDATE synonyms SET status = %s, approved_by = %s WHERE synonym_id = %s RETURNING *",
+                (new_status, actor.actor, synonym_id),
+            )
+            updated = cur.fetchone()
+        record_audit_event(
+            conn,
+            actor=actor.actor,
+            role=actor.role,
+            action=f"{body.decision}_synonym",
+            target=synonym_id,
+            before_state={"status": before["status"]},
+            after_state={"status": new_status},
+        )
+        conn.commit()
+    return require_row(updated, what="decided synonym")

@@ -15,6 +15,17 @@ x-sibling-env: &sibling-env
   SIBLING_IMPORT_POST_LIMIT: ${SIBLING_IMPORT_POST_LIMIT:-8}
   SIBLING_IMPORT_PDF_LIMIT: ${SIBLING_IMPORT_PDF_LIMIT:-3}
 
+x-llm-env: &llm-env
+  LLM_PROVIDER: ${LLM_PROVIDER:-mock}
+  AWS_BEARER_TOKEN_BEDROCK: ${AWS_BEARER_TOKEN_BEDROCK:-}
+  AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+  AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+  BEDROCK_REGION: ${BEDROCK_REGION:-us-east-1}
+  BEDROCK_MODEL_ID: ${BEDROCK_MODEL_ID:-global.anthropic.claude-sonnet-4-5-20250929-v1:0}
+  BEDROCK_FAST_MODEL_ID: ${BEDROCK_FAST_MODEL_ID:-global.anthropic.claude-haiku-4-5-20251001-v1:0}
+  BEDROCK_MAX_TOKENS: ${BEDROCK_MAX_TOKENS:-4096}
+  CLOUD_LLM_TIMEOUT: ${CLOUD_LLM_TIMEOUT:-180}
+
 x-sibling-volumes: &sibling-volumes
   - ${SIBLING_AI_DATA:-../ai-news/data}:/siblings/ai/data:ro
   - ${SIBLING_AI_DOCUMENT:-../ai-news/Document}:/siblings/ai/Document:ro
@@ -116,13 +127,12 @@ services:
       DEMO_USER_PASSWORD: ${DEMO_USER_PASSWORD:?set in .env}
       DEMO_VIEWER_PASSWORD: ${DEMO_VIEWER_PASSWORD:?set in .env}
       EMBED_PROVIDER: ${EMBED_PROVIDER:-local}
-      LLM_PROVIDER: ${LLM_PROVIDER:-mock}
       SEARXNG_URL: ${SEARXNG_URL:-http://searxng:8080}
       CRAWL4AI_URL: ${CRAWL4AI_URL:-http://crawl4ai:11235}
       COLLECTOR_SERVICE_TOKEN: ${COLLECTOR_SERVICE_TOKEN:-n2b_collector_internal}
       FETCH_PROVIDER: ${FETCH_PROVIDER:-http_bs4}
       SEARCH_PROVIDER: ${SEARCH_PROVIDER:-searxng}
-      <<: *sibling-env
+      <<: [*sibling-env, *llm-env]
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes: *sibling-volumes
@@ -255,6 +265,8 @@ services:
     environment:
       POSTGRES_URL: postgresql://${POSTGRES_USER:-n2b}:${POSTGRES_PASSWORD:?set in .env}@postgres:5432/${POSTGRES_DB:-n2b}
       REDIS_URL: redis://redis:6379/0
+      EMBED_PROVIDER: ${EMBED_PROVIDER:-local}
+      <<: *llm-env
     depends_on:
       api:
         condition: service_healthy
@@ -334,6 +346,7 @@ services:
       NEO4J_PASSWORD: ${NEO4J_PASSWORD:?set in .env}
       API_URL: http://api:8000
       MCP_URL: http://mcp-ingest:8101
+      DEMO_ADMIN_PASSWORD: ${DEMO_ADMIN_PASSWORD:-}
     depends_on:
       api:
         condition: service_healthy
@@ -356,6 +369,9 @@ services:
       BASE_URL: http://console:8080
       API_URL: http://api:8000
       MCP_URL: http://mcp-ingest:8101
+      DEMO_ADMIN_PASSWORD: ${DEMO_ADMIN_PASSWORD:-}
+      DEMO_USER_PASSWORD: ${DEMO_USER_PASSWORD:-}
+      DEMO_VIEWER_PASSWORD: ${DEMO_VIEWER_PASSWORD:-}
     volumes:
       - ./tests/e2e/screenshots:/e2e/screenshots
     depends_on:

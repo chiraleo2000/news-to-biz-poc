@@ -1,0 +1,54 @@
+﻿# Overlay: run every Python service with coverage enabled.
+#   docker compose -f docker-compose.yml -f docker-compose.coverage.yml up -d --build
+# Coverage data lands in ./coverage-data ; see scripts/coverage_report.ps1 for the combined report.
+x-cov-env: &cov-env
+  COVERAGE_PROCESS_START: /etc/coveragerc
+x-cov-vols: &cov-vols
+  - ./deploy/coverage/coveragerc.run:/etc/coveragerc:ro
+  - ./coverage-data:/cov
+
+services:
+  api:
+    build:
+      args: { WITH_COVERAGE: "1" }
+    environment: *cov-env
+    stop_grace_period: 20s
+    volumes: *cov-vols
+  mcp-ingest:
+    build:
+      args: { WITH_COVERAGE: "1" }
+    environment: *cov-env
+    stop_grace_period: 20s
+    volumes: *cov-vols
+  worker-ingest:
+    build:
+      args: { WITH_COVERAGE: "1" }
+    environment: *cov-env
+    stop_grace_period: 20s
+    volumes: *cov-vols
+  worker-tag:
+    build:
+      args: { WITH_COVERAGE: "1" }
+    environment: *cov-env
+    stop_grace_period: 20s
+    volumes: *cov-vols
+  worker-analyze:
+    build:
+      args: { WITH_COVERAGE: "1" }
+    environment: *cov-env
+    stop_grace_period: 20s
+    volumes:
+      - ./vault:/vault
+      - ./deploy/coverage/coveragerc.run:/etc/coveragerc:ro
+      - ./coverage-data:/cov
+  collector-runner:
+    build:
+      args: { WITH_COVERAGE: "1" }
+    environment: *cov-env
+    stop_grace_period: 20s
+    volumes:
+      - ./deploy/coverage/coveragerc.run:/etc/coveragerc:ro
+      - ./coverage-data:/cov
+  test-backend:
+    volumes: *cov-vols
+    command: ["sh", "-c", "coverage run --rcfile=/etc/coveragerc -m pytest -v /tests/backend"]

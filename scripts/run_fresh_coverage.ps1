@@ -1,0 +1,57 @@
+<#
+  Fresh-start, real-user, full-stack coverage run.
+
+  1. tear the stack down WITH volumes (empty Postgres / Redis / MinIO / Neo4j / vault)
+  2. build + start every Python service with coverage instrumentation (docker-compose.coverage.yml)
+  3. run the backend journey tests (HTTP / MCP clients) and the Playwright UI journeys on brand-new news data
+  4. stop services gracefully so coverage data is flushed, then combine + report
+  Output: docs/test-evidence/coverage/{coverage.txt,coverage.json,html/}
+#>
+param(
+  [switch]$SkipBuild,
+  [switch]$KeepStack
+)
+$ErrorActionPreference = 'Continue'
+Set-Location (Split-Path $PSScriptRoot -Parent)
+$dc = @('compose', '-f', 'docker-compose.yml', '-f', 'docker-compose.coverage.yml')
+$ev = 'docs/test-evidence'
+New-Item -ItemType Directory -Force "$ev/coverage" | Out-Null
+
+Write-Host '== 1/5 fresh start (down -v, wipe vault + coverage data)'
+docker @dc --profile test down -v --remove-orphans
+if (Test-Path coverage-data) { Remove-Item coverage-data -Recurse -Force }
+New-Item -ItemType Directory -Force coverage-data | Out-Null
+Get-ChildItem vault -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne '.gitkeep' } | Remove-Item -Recurse -Force
+
+Write-Host '== 2/5 build + start (coverage instrumented)'
+if (-not $SkipBuild) { docker @dc --progress plain build api mcp-ingest worker-ingest worker-tag worker-analyze collector-runner console }
+docker @dc up -d --wait
+docker @dc ps --format 'table {{.Name}}\t{{.Status}}' | Tee-Object "$ev/compose-ps.txt"
+
+Write-Host '== 3/5 backend real-user journeys (pytest)'
+docker @dc --profile test run --rm --build test-backend *> "$ev/backend-pytest-coverage.txt"
+$pyExit = $LASTEXITCODE
+Select-String -Path "$ev/backend-pytest-coverage.txt" -Pattern ' passed| failed' | Select-Object -Last 1
+
+Write-Host '== 4/5 UI journeys (Playwright)'
+docker @dc --profile test run --rm --build playwright-e2e *> "$ev/playwright-e2e.txt"
+$e2eExit = $LASTEXITCODE
+Select-String -Path "$ev/playwright-e2e.txt" -Pattern ' passed| failed' | Select-Object -Last 2
+New-Item -ItemType Directory -Force tests/e2e/screenshots/journey | Out-Null  # journey screenshots land here (tracked as evidence)
+
+Write-Host '== 5/5 flush coverage + report'
+New-Item -ItemType Directory -Force docs/test-evidence/coverage | Out-Null
+docker @dc stop -t 25 api mcp-ingest worker-ingest worker-tag worker-analyze collector-runner
+$repo = (Get-Location).Path
+docker run --rm -v "${repo}:/src" -w /src python:3.11-slim sh -c @'
+pip install -q "coverage>=7.6" >/dev/null 2>&1
+rm -f /tmp/.coverage*
+coverage combine --rcfile=deploy/coverage/coveragerc.report --data-file=/tmp/.coverage --keep coverage-data
+coverage report --rcfile=deploy/coverage/coveragerc.report --data-file=/tmp/.coverage > docs/test-evidence/coverage/coverage.txt
+coverage json   --rcfile=deploy/coverage/coveragerc.report --data-file=/tmp/.coverage -o docs/test-evidence/coverage/coverage.json
+coverage html   --rcfile=deploy/coverage/coveragerc.report --data-file=/tmp/.coverage -d docs/test-evidence/coverage/html
+tail -n 45 docs/test-evidence/coverage/coverage.txt
+'@
+if (-not $KeepStack) { docker @dc up -d }  # bring services back (without coverage data collection concerns)
+Write-Host "pytest exit=$pyExit  playwright exit=$e2eExit"
+exit ([int]($pyExit -ne 0 -or $e2eExit -ne 0))

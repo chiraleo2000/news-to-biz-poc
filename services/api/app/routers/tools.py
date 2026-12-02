@@ -21,7 +21,10 @@ class FetchIn(BaseModel):
     url: str
 
 
-@router.post("/search")
+@router.post(
+    "/search",
+    responses={503: {"description": "Search provider is unavailable"}},
+)
 def tool_search(body: SearchIn, _actor: Annotated[ActorContext, Depends(verify_ingest_caller)]) -> dict:
     try:
         hits = search_web(body.query, body.limit)
@@ -30,7 +33,15 @@ def tool_search(body: SearchIn, _actor: Annotated[ActorContext, Depends(verify_i
     return {"query": body.query, "results": [hit.__dict__ for hit in hits]}
 
 
-@router.post("/fetch")
+@router.post(
+    "/fetch",
+    responses={
+        400: {"description": "Invalid URL or unsupported scheme"},
+        403: {"description": "Fetch not permitted for this URL"},
+        502: {"description": "Upstream fetch failed"},
+        503: {"description": "Fetch provider is unavailable"},
+    },
+)
 def tool_fetch(body: FetchIn, _actor: Annotated[ActorContext, Depends(verify_ingest_caller)]) -> dict:
     if not body.url.startswith(("http://", "https://")):
         raise HTTPException(status_code=400, detail="Only http/https URLs are supported")
@@ -40,6 +51,8 @@ def tool_fetch(body: FetchIn, _actor: Annotated[ActorContext, Depends(verify_ing
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Fetch failed: {exc}") from exc
     return {

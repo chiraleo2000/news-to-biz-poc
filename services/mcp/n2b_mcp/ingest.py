@@ -181,6 +181,15 @@ async def list_jobs(
 
 
 @mcp.tool()
+async def search_evidence(query: str, limit: int = 8) -> dict[str, Any]:
+    """Hybrid RAG over ingested evidence: BM25 + vector + RRF + LLM rerank, plus internal DB and graph hits."""
+    return cast(
+        dict[str, Any],
+        await _api_request("GET", "/v1/pipeline/search", params={"q": query, "limit": limit}),
+    )
+
+
+@mcp.tool()
 async def list_sibling_kits() -> dict[str, Any]:
     """List the four all-news kits (AI, Gov, Police, Tech-Law), MCP health, and archive mounts."""
     return cast(dict[str, Any], await _api_request("GET", "/v1/sibling/kits"))

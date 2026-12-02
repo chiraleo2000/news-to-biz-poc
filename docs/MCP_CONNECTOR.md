@@ -25,6 +25,7 @@ Create or rotate a key in the Console under การเชื่อมต่อ
 | `get_job_status` / `list_jobs` | Follow pipeline state |
 | `search_web` | SearXNG search (needs `docker compose --profile crawl up`) |
 | `fetch_url` | Fixed fetch (HTTP or Crawl4AI). Submit the text with `submit_document` if it should be stored |
+| `search_evidence` | Hybrid RAG (BM25 + vector + RRF + LLM rerank) over evidence chunks, internal DBs and graph |
 | `list_sibling_kits` | Health of AI / Gov / Police / Tech-Law MCP + archive mounts |
 | `search_sibling_news` | Search historical posts across the four kits (`search_rag` / `list_posts`) |
 | `import_sibling_archives` | Pull posts + PDF digests from the four kits into `SRC-AI` / `SRC-GOV` / `SRC-POLICE` / `SRC-LAW` |

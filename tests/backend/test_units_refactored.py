@@ -55,7 +55,8 @@ def test_cosine_zero_vectors_and_identity():
 
 def test_embed_texts_dimension_stable():
     a, b = embed_texts(["deepfake", "deepfake"])
-    assert len(a) == len(b) and a == b
+    assert len(a) == len(b)
+    assert a == b
 
 
 # ------------------------------------------------------------------- retrieval
@@ -120,14 +121,17 @@ def test_score_term_rules():
     # title hit gets the 1.8x boost
     boosted = kw._score_term("deepfake", 2, 0, 10, "deepfake news")
     plain = kw._score_term("deepfake", 2, 0, 10, "other")
-    assert boosted is not None and plain is not None and boosted == pytest.approx(plain * 1.8)
+    assert boosted is not None
+    assert plain is not None
+    assert boosted == pytest.approx(plain * 1.8)
 
 
 def test_extract_candidates_end_to_end():
     text = "Deepfake detection platform. Deepfake detection helps cybersecurity teams. Cybersecurity teams adopt deepfake detection."
     out = kw.extract_candidates("Deepfake detection", text, existing=set(), top_n=5)
     terms = [t for t, _ in out]
-    assert out and "deepfake detection" in [t.lower() for t in terms]
+    assert out
+    assert "deepfake detection" in [t.lower() for t in terms]
     assert out == sorted(out, key=lambda x: x[1], reverse=True)
     assert kw.extract_candidates("", "", set()) == []
 
@@ -176,7 +180,9 @@ def test_insert_synonyms_dedupes():
     cur = _Cur()
     known = {"a"}
     n = kw._insert_synonyms(cur, "KW-1", [("a", "en", "llm"), ("b", "en", "llm"), ("b", "en", "embedding")], known)
-    assert n == 1 and len(cur.calls) == 1 and "b" in known
+    assert n == 1
+    assert len(cur.calls) == 1
+    assert "b" in known
 
 
 def test_cluster_label_helpers():

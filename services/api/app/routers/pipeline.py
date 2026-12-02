@@ -4,10 +4,11 @@ import logging
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from n2b_shared.contracts import INTERNAL_DBS
 from n2b_shared.db import fetch_count, get_conn, require_row
-from n2b_shared.embeddings import embed_texts, format_pgvector
 from n2b_shared.neo4j_init import get_neo4j_driver
 from n2b_shared.queue import GROUP_TAG, STREAM_TAG, ensure_group, get_redis, xadd_json
+from n2b_shared.retrieval import chunk_search, internal_search
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel
 
@@ -153,37 +154,16 @@ def search_knowledge_and_evidence(
     if not query:
         raise HTTPException(status_code=400, detail="Query q must not be empty")
     safe_limit = min(max(limit, 1), 30)
-    vec = embed_texts([query])[0]
-    pgvec = format_pgvector(vec)
-    like_pat = f"%{query}%"
 
+    # Hybrid retrieval: BM25 (tsvector) + pgvector fused with RRF, then LLM rerank.
     with get_conn() as conn, conn.cursor() as cur:
-        cur.execute(
-            """
-            SELECT c.chunk_id,
-                   c.raw_id,
-                   c.page,
-                   c.start_off,
-                   c.end_off,
-                   c.text,
-                   r.title,
-                   r.type,
-                   r.bucket,
-                   ROUND(((1.0 - (c.embedding <=> %s::vector)) * 0.65 +
-                          CASE WHEN c.text ILIKE %s OR COALESCE(r.title, '') ILIKE %s THEN 0.35 ELSE 0.0 END)::numeric, 4) AS score
-            FROM chunks c
-            JOIN raw_records r ON r.raw_id = c.raw_id
-            ORDER BY score DESC, c.chunk_id ASC
-            LIMIT %s
-            """,
-            (pgvec, like_pat, like_pat, safe_limit),
-        )
         chunk_hits = [
-            {
-                **row,
-                "score": float(row["score"]) if row["score"] is not None else 0.0,
-            }
-            for row in cur.fetchall()
+            {**row, "score": float(row.get("rerank_score") or row.get("fused_score") or 0.0)}
+            for row in chunk_search(cur, query, limit=safe_limit)
+        ]
+        internal_hits = [
+            {**row, "score": float(row.get("rerank_score") or row.get("fused_score") or 0.0)}
+            for row in internal_search(cur, query, list(INTERNAL_DBS), limit=min(safe_limit, 5))
         ]
 
     graph_hits: list[dict[str, Any]] = []
@@ -207,7 +187,7 @@ def search_knowledge_and_evidence(
     except Exception as exc:
         logger.warning("Neo4j search skipped: %s", exc)
 
-    return {"query": query, "chunks": chunk_hits, "graph_nodes": graph_hits}
+    return {"query": query, "chunks": chunk_hits, "internal": internal_hits, "graph_nodes": graph_hits}
 
 
 @router.get("/tagged")

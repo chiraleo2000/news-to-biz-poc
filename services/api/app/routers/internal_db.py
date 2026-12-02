@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from n2b_shared.contracts import INTERNAL_DBS
 from n2b_shared.db import get_conn, require_row
 from n2b_shared.neo4j_init import get_neo4j_driver
+from n2b_shared.retrieval import index_internal_record, internal_record_text, internal_search
 from n2b_shared.storage import put_bytes, put_json
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
@@ -77,6 +78,18 @@ def list_internal_libraries() -> dict[str, Any]:
             for db in INTERNAL_DBS
         ]
     }
+
+
+@router.get("/search/hybrid", responses={400: {"description": "Invalid internal DB target"}})
+def search_internal_records(q: str, dbs: str = "", limit: int = 8) -> dict[str, Any]:
+    """Hybrid (BM25 + pgvector + RRF + LLM rerank) search across internal libraries."""
+    wanted = [d.strip().lower() for d in dbs.split(",") if d.strip()] or list(INTERNAL_DBS)
+    bad = [d for d in wanted if d not in INTERNAL_DBS]
+    if bad:
+        raise HTTPException(status_code=400, detail=f"Invalid internal DB '{bad[0]}'")
+    with get_conn() as conn, conn.cursor() as cur:
+        hits = internal_search(cur, q, wanted, limit=max(1, min(limit, 25)))
+    return {"query": q, "dbs": wanted, "hits": hits}
 
 
 @router.get("/{db_target}", responses={400: {"description": "Invalid internal DB target"}})
@@ -178,6 +191,7 @@ def upload_internal_record(
                 ),
             )
             created = cur.fetchone()
+            index_internal_record(cur, record_id, internal_record_text(body.title, merged_fields, raw_content))
         record_audit_event(
             conn,
             actor=actor.actor,

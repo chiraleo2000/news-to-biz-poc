@@ -86,6 +86,7 @@ interface SearchResult {
     score: number;
   }>;
   graph_nodes: GraphNode[];
+  internal?: Array<{ record_id: string; db_target: string; title: string | null; score: number }>;
 }
 
 export const AnalysisPage: React.FC<{ actor: AuthUser }> = ({ actor }) => {
@@ -285,6 +286,17 @@ export const AnalysisPage: React.FC<{ actor: AuthUser }> = ({ actor }) => {
                 {searchResult.graph_nodes.length === 0 && (
                   <p className="text-xs text-slate-400">ไม่พบโหนดที่ตรงกันใน Neo4j</p>
                 )}
+              </div>
+              <div className="mb-2 mt-4 text-xs font-bold text-slate-700">
+                ฐานข้อมูลภายใน ({(searchResult.internal ?? []).length} รายการ)
+              </div>
+              <div className="space-y-1 text-xs" data-testid="knowledge-search-internal">
+                {(searchResult.internal ?? []).map((h) => (
+                  <div key={h.record_id} className="rounded border border-emerald-200 bg-emerald-50/50 px-3 py-1.5">
+                    <span className="font-mono font-bold text-emerald-800">{h.db_target}</span> · {h.title || h.record_id}
+                    <span className="ml-2 text-[10px] text-slate-500">score {h.score}</span>
+                  </div>
+                ))}
               </div>
             </div>
           </div>

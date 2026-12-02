@@ -57,10 +57,12 @@ class Settings(BaseSettings):
     SEARXNG_URL: str = ""
     CRAWL4AI_URL: str = ""
     FETCH_RESPECT_ROBOTS: bool = True
+    FETCH_ALLOW_PRIVATE: bool = False  # SSRF guard: allow fetching private/loopback hosts (dev only)
     FETCH_TIMEOUT_SEC: float = 20.0
     FETCH_MAX_BYTES: int = 2_000_000
     FETCH_MIN_INTERVAL_SEC: float = 0.4
-    COLLECTOR_SERVICE_TOKEN: str = "n2b_collector_internal"  # noqa: S105 - dev default, overridden via .env
+    # Dev default only; override via .env in real deployments.
+    COLLECTOR_SERVICE_TOKEN: str = "n2b_collector_internal"  # noqa: S105
 
     # Sibling all-news kits (AI / Gov / Police / Tech-Law)
     SIBLING_ROOT: str = "/siblings"

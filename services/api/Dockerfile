@@ -18,6 +18,14 @@ RUN pip install --no-cache-dir .
 COPY fixtures /app/fixtures
 RUN python /app/fixtures/generate_sample_files.py && chown -R n2b:n2b /app
 
+# Optional: measure coverage inside the running service (docker-compose.coverage.yml sets WITH_COVERAGE=1).
+ARG WITH_COVERAGE=0
+RUN if [ "$WITH_COVERAGE" = "1" ]; then \
+      pip install --no-cache-dir "coverage>=7.6" && \
+      echo "import coverage; coverage.process_startup()" > "$(python -c 'import site; print(site.getsitepackages()[0])')/zz_coverage.pth" && \
+      mkdir -p /cov && chmod 777 /cov; \
+    fi
+
 USER n2b
 ENV PYTHONPATH=/app
 EXPOSE 8000
