@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import logging
 import uuid
 from datetime import UTC, datetime
 from typing import Annotated, Any
@@ -24,9 +25,19 @@ from n2b_shared.contracts import (
     SourceConfigOut,
 )
 from n2b_shared.db import get_conn, require_row
-from n2b_shared.queue import get_redis
-
-from ..catalog_data import load_opportunities, load_source_catalog
+from n2b_shared.queue import (
+    GROUP_ANALYZE,
+    GROUP_INGEST,
+    GROUP_TAG,
+    STREAM_INGEST,
+    STREAM_STEP4,
+    STREAM_STEP5,
+    STREAM_STEP6,
+    STREAM_STEP7,
+    STREAM_TAG,
+    ensure_group,
+    get_redis,
+)
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel
 
@@ -38,7 +49,11 @@ from ..auth import (
     require_admin,
     require_user_or_admin,
 )
+from ..catalog_data import load_live_opportunities, load_opportunities, load_source_catalog
 
+CONN_NOT_FOUND = "Connection not found"
+
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/v1", tags=["admin"])
 
 
@@ -80,7 +95,83 @@ def source_catalog() -> dict[str, Any]:
 
 @router.get("/opportunities")
 def list_opportunities() -> dict[str, Any]:
-    return load_opportunities()
+    static = load_opportunities()
+    try:
+        live = load_live_opportunities(limit=50)
+    except Exception:
+        live = []
+    items = list(live) + list(static.get("items") or [])
+    return {
+        "items": items,
+        "live_count": len(live),
+        "static_count": len(static.get("items") or []),
+        "source": "pipeline+catalog",
+    }
+
+
+class PipelineResetIn(BaseModel):
+    confirm: bool = False
+
+
+@router.post(
+    "/pipeline/reset",
+    responses={400: {"description": "confirm=true is required"}},
+)
+def reset_pipeline_outputs(
+    body: PipelineResetIn,
+    actor: Annotated[ActorContext, Depends(require_admin)],
+) -> dict[str, Any]:
+    """Soft-clear job/output tables and Redis streams while keeping users/sources/internal DBs."""
+    if not body.confirm:
+        raise HTTPException(status_code=400, detail="Set confirm=true to reset pipeline outputs")
+    truncate_sql = (
+        "TRUNCATE TABLE opportunities CASCADE",
+        "TRUNCATE TABLE analysis_results CASCADE",
+        "TRUNCATE TABLE signals CASCADE",
+        "TRUNCATE TABLE evidence CASCADE",
+        "TRUNCATE TABLE graph_outbox CASCADE",
+        "TRUNCATE TABLE quarantine CASCADE",
+        "TRUNCATE TABLE obsidian_notes CASCADE",
+        "TRUNCATE TABLE tagged_records CASCADE",
+        "TRUNCATE TABLE chunks CASCADE",
+        "TRUNCATE TABLE job_runs CASCADE",
+        "TRUNCATE TABLE raw_records CASCADE",
+        "TRUNCATE TABLE payloads CASCADE",
+    )
+    with get_conn() as conn, conn.cursor() as cur:
+        for sql in truncate_sql:
+            cur.execute(sql)
+        record_audit_event(
+            conn,
+            actor=actor.actor,
+            role=actor.role,
+            action="pipeline_reset",
+            target="pipeline",
+            before_state=None,
+            after_state={"statements": len(truncate_sql)},
+        )
+        conn.commit()
+    r = get_redis()
+    for key in (
+        STREAM_INGEST,
+        STREAM_TAG,
+        STREAM_STEP4,
+        STREAM_STEP5,
+        STREAM_STEP6,
+        STREAM_STEP7,
+        "n2b:dlq",
+        "n2b:collect:trigger",
+    ):
+        try:
+            r.delete(key)
+        except Exception as exc:
+            logger.warning("reset: could not delete %s: %s", key, exc)
+    # Recreate consumer groups so workers can resume without restart.
+    ensure_group(r, STREAM_INGEST, GROUP_INGEST)
+    ensure_group(r, STREAM_TAG, GROUP_TAG)
+    for st in (STREAM_STEP4, STREAM_STEP5, STREAM_STEP6, STREAM_STEP7):
+        ensure_group(r, st, GROUP_ANALYZE)
+    return {"reset": True, "cleared_statements": len(truncate_sql), "actor": actor.actor}
 
 
 @router.get("/connections", response_model=list[ConnectionOut])
@@ -163,7 +254,7 @@ def create_connection(
 @router.post(
     "/connections/{conn_id}/test",
     response_model=ConnectionOut,
-    responses={404: {"description": "Connection not found"}},
+    responses={404: {"description": CONN_NOT_FOUND}},
 )
 def test_connection(conn_id: str, actor: Annotated[ActorContext, Depends(require_admin)]) -> dict[str, Any]:
     with get_conn() as conn:
@@ -171,7 +262,7 @@ def test_connection(conn_id: str, actor: Annotated[ActorContext, Depends(require
             cur.execute("SELECT * FROM connections WHERE conn_id = %s", (conn_id,))
             existing = cur.fetchone()
             if not existing:
-                raise HTTPException(status_code=404, detail="Connection not found")
+                raise HTTPException(status_code=404, detail=CONN_NOT_FOUND)
             prev_status = existing["status"]
             new_status = "active" if prev_status == "active" else "tested"
             now = datetime.now(UTC)
@@ -205,7 +296,7 @@ def test_connection(conn_id: str, actor: Annotated[ActorContext, Depends(require
     response_model=ConnectionOut,
     responses={
         400: {"description": "Connection must be tested before activation"},
-        404: {"description": "Connection not found"},
+        404: {"description": CONN_NOT_FOUND},
     },
 )
 def activate_connection(conn_id: str, actor: Annotated[ActorContext, Depends(require_admin)]) -> dict[str, Any]:
@@ -214,7 +305,7 @@ def activate_connection(conn_id: str, actor: Annotated[ActorContext, Depends(req
             cur.execute("SELECT * FROM connections WHERE conn_id = %s", (conn_id,))
             existing = cur.fetchone()
             if not existing:
-                raise HTTPException(status_code=404, detail="Connection not found")
+                raise HTTPException(status_code=404, detail=CONN_NOT_FOUND)
             if existing["status"] not in ("tested", "active"):
                 raise HTTPException(status_code=400, detail="Connection must be tested before activation")
             cur.execute(
@@ -242,7 +333,11 @@ def activate_connection(conn_id: str, actor: Annotated[ActorContext, Depends(req
     return require_row(updated, what="activated connection")
 
 
-@router.post("/connections/{conn_id}/rotate-key", response_model=ConnectionOut)
+@router.post(
+    "/connections/{conn_id}/rotate-key",
+    response_model=ConnectionOut,
+    responses={404: {"description": CONN_NOT_FOUND}},
+)
 def rotate_connection_key(conn_id: str, actor: Annotated[ActorContext, Depends(require_admin)]) -> dict[str, Any]:
     raw_key, key_hash = generate_api_key("n2b")
     with get_conn() as conn:
@@ -260,7 +355,7 @@ def rotate_connection_key(conn_id: str, actor: Annotated[ActorContext, Depends(r
             )
             updated = cur.fetchone()
             if not updated:
-                raise HTTPException(status_code=404, detail="Connection not found")
+                raise HTTPException(status_code=404, detail=CONN_NOT_FOUND)
         record_audit_event(
             conn,
             actor=actor.actor,
@@ -302,7 +397,7 @@ def list_sources() -> list[dict[str, Any]]:
     response_model=SourceConfigOut,
     status_code=status.HTTP_201_CREATED,
     responses={
-        404: {"description": "Connection not found"},
+        404: {"description": CONN_NOT_FOUND},
         409: {"description": "Source already exists"},
     },
 )

@@ -16,6 +16,8 @@ MCP_URL = os.environ.get("MCP_URL", "http://mcp-ingest:8101")
 AGENT_KEY = "n2b_dev_agent_key_001"
 MCP_KEY = "n2b_dev_mcp_key_001"
 ADMIN_HEADERS = {"X-N2B-Actor": "test-admin", "X-N2B-Role": "admin"}
+# Step 2 completes as "stored"; downstream Step 3+ workers may already have advanced the same job row.
+STORED = ("stored", "tagged")
 
 
 def wait_for_job(client: httpx.Client, job_id: str, timeout: float = 30.0) -> dict:
@@ -24,7 +26,7 @@ def wait_for_job(client: httpx.Client, job_id: str, timeout: float = 30.0) -> di
         resp = client.get(f"{API_URL}/v1/jobs/{job_id}", headers=ADMIN_HEADERS)
         resp.raise_for_status()
         data = resp.json()
-        if data["state"] in ("stored", "duplicate", "fail"):
+        if data["state"] in (*STORED, "duplicate", "fail"):
             return data
         time.sleep(0.4)
     raise TimeoutError(f"Job {job_id} did not finish in {timeout}s")
@@ -138,7 +140,7 @@ def test_channel_a_uploads_pdf_ocr_zip_and_duplicate(tmp_path: Path):
         pdf.output(str(fresh_pdf))
 
         pdf_job = _upload_file(client, fresh_pdf, "application/pdf")
-        assert pdf_job["state"] == "stored"
+        assert pdf_job["state"] in STORED
         raw_id = pdf_job["raw_id"]
         detail = client.get(f"{API_URL}/v1/records/{raw_id}", headers=ADMIN_HEADERS).json()
         assert "NCSA" in detail["record"]["text_normalized"]
@@ -147,13 +149,13 @@ def test_channel_a_uploads_pdf_ocr_zip_and_duplicate(tmp_path: Path):
 
         # 2. Scanned PNG (OCR)
         png_job = _upload_file(client, sample_dir / "sample_scanned.png", "image/png")
-        assert png_job["state"] in ("stored", "duplicate")
+        assert png_job["state"] in (*STORED, "duplicate")
         ocr_detail = client.get(f"{API_URL}/v1/records/{png_job['raw_id']}", headers=ADMIN_HEADERS).json()
         assert "N2B-SCAN-2026" in ocr_detail["record"]["text_normalized"] or "NCSA" in ocr_detail["record"]["text_normalized"]
 
         # 3. ZIP 5 files
         zip_job = _upload_file(client, sample_dir / "sample_bundle.zip", "application/zip")
-        assert zip_job["state"] == "stored"
+        assert zip_job["state"] in STORED
         assert zip_job["counts"]["out"] == 5
 
         # Wait for child jobs to finish
@@ -161,7 +163,7 @@ def test_channel_a_uploads_pdf_ocr_zip_and_duplicate(tmp_path: Path):
         child_done = 0
         while time.time() < deadline:
             jobs = client.get(f"{API_URL}/v1/jobs?channel=upload&limit=30", headers=ADMIN_HEADERS).json()
-            child_done = sum(1 for j in jobs if j["state"] in ("stored", "duplicate") and j["raw_id"])
+            child_done = sum(1 for j in jobs if j["state"] in (*STORED, "duplicate") and j["raw_id"])
             if child_done >= 7:
                 break
             time.sleep(0.5)
@@ -200,7 +202,7 @@ def test_channel_c_rest_and_idempotency():
         ack = ok.json()
         assert ack["duplicate"] is False
         job = wait_for_job(client, ack["job_id"])
-        assert job["state"] == "stored"
+        assert job["state"] in STORED
 
         # Same idempotency_key -> duplicate
         dup = client.post(
@@ -282,7 +284,7 @@ def test_fixtures_r0412_and_e01_e07_versioning():
         for it in items:
             if not it["duplicate"]:
                 job = wait_for_job(client, it["job_id"])
-                assert job["state"] in ("stored", "duplicate")
+                assert job["state"] in (*STORED, "duplicate")
 
     with get_conn() as conn, conn.cursor() as cur:
         cur.execute(

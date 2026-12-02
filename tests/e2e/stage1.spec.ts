@@ -32,7 +32,7 @@ test("Admin console: pipeline, connectors, upload, knowledge, jobs", async ({ pa
   const uploadName = path.basename(uniqueReport);
   await page.getByTestId("upload-file-input").setInputFiles(uniqueReport);
   const uploadItem = page.getByTestId(`upload-item-${uploadName}`).first();
-  await expect(uploadItem).toContainText(/พร้อมใช้|มีอยู่แล้ว/, { timeout: 20000 });
+  await expect(uploadItem).toContainText(/พร้อมใช้|มีอยู่แล้ว|จัดหมวดแล้ว/, { timeout: 20000 });
   await page.screenshot({ path: path.join(SCREENSHOT_DIR, "03-upload-report.png"), fullPage: true });
 
   await page.getByTestId("nav-explore").click();

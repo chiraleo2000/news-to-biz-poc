@@ -96,7 +96,7 @@ def test_source_request_ticket_and_internal_8db_flow():
         app_resp = client.post(
             f"{API_URL}/v1/source-requests/{req_id}/decision",
             headers={"Authorization": f"Bearer {admin_tok}"},
-            json={"decision": "approve", "conn_id": "CONN-NEWS-03"},
+            json={"decision": "approve", "conn_id": "CONN-GOV"},
         )
         assert app_resp.status_code == 200
         assert app_resp.json()["status"] == "approved"

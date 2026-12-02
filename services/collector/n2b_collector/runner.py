@@ -11,6 +11,7 @@ from croniter import croniter
 from n2b_shared.config import get_settings
 from n2b_shared.db import get_conn
 from n2b_shared.queue import get_redis
+from n2b_shared.sibling_news import resolve_kit
 
 from n2b_collector.collectors import (
     COLLECTOR_KINDS,
@@ -24,6 +25,7 @@ from n2b_collector.collectors import (
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("n2b.collector")
 
+CATALOG_ENDPOINT_PREFIX = "catalog://"
 _LAST_FIRE: dict[str, datetime] = {}
 
 
@@ -39,9 +41,7 @@ def _due(source_id: str, cron: str | None, now: datetime) -> bool:
     if nxt.replace(tzinfo=None) > base.replace(tzinfo=None):
         return False
     last = _LAST_FIRE.get(source_id)
-    if last and last.replace(tzinfo=None) >= base.replace(tzinfo=None):
-        return False
-    return True
+    return not (last and last.replace(tzinfo=None) >= base.replace(tzinfo=None))
 
 
 def _load_sources(only_id: str | None = None) -> list[dict[str, Any]]:
@@ -77,10 +77,12 @@ def _approved_terms(limit: int = 8) -> list[str]:
 def _kind(row: dict[str, Any]) -> str | None:
     provider = (row.get("provider") or "").lower()
     conn_type = (row.get("conn_type") or "").lower()
+    endpoint = (row.get("endpoint") or "").lower()
+    if provider == "catalog" or endpoint.startswith(CATALOG_ENDPOINT_PREFIX):
+        return "sibling_archive"
     if provider in COLLECTOR_KINDS:
         return provider
     if conn_type in ("rss", "collector") and provider in ("rss", "catalog", "internal"):
-        endpoint = row.get("endpoint") or ""
         if "rss" in endpoint or endpoint.endswith(".xml") or "feed" in endpoint:
             return "rss"
         if row.get("seed_urls"):
@@ -88,6 +90,21 @@ def _kind(row: dict[str, Any]) -> str | None:
     if provider in ("searxng", "search"):
         return "keyword_search"
     return None
+
+
+def _kit_id_for_source(row: dict[str, Any]) -> str | None:
+    endpoint = row.get("endpoint") or ""
+    if endpoint.startswith(CATALOG_ENDPOINT_PREFIX):
+        return endpoint.split(CATALOG_ENDPOINT_PREFIX, 1)[1].strip() or None
+    source_id = (row.get("source_id") or "").upper()
+    mapping = {
+        "SRC-AI": "ai",
+        "SRC-GOV": "gov",
+        "SRC-POLICE": "police",
+        "SRC-LAW": "tech-law",
+        "SRC-CYBER": "police",
+    }
+    return mapping.get(source_id)
 
 
 def _gather(row: dict[str, Any], kind: str) -> list:
@@ -100,6 +117,8 @@ def _gather(row: dict[str, Any], kind: str) -> list:
         return collect_sitemap(endpoint, limit=8, fetch_provider=fetch_provider)
     if kind == "keyword_search":
         return collect_keyword_search(_approved_terms(), limit=5, fetch_provider=fetch_provider)
+    if kind == "sibling_archive":
+        return []
     return collect_url_list(urls, limit=5, fetch_provider=fetch_provider)
 
 
@@ -137,6 +156,46 @@ def _submit(row: dict[str, Any], items: list) -> dict[str, int]:
     return counts
 
 
+def _import_sibling(row: dict[str, Any]) -> dict[str, int]:
+    settings = get_settings()
+    kit_id = _kit_id_for_source(row)
+    if not kit_id:
+        return {"in": 0, "dedup": 0, "out": 0, "fail": 1}
+    try:
+        resolve_kit(kit_id)
+    except KeyError:
+        logger.warning("No sibling kit for %s", row["source_id"])
+        return {"in": 0, "dedup": 0, "out": 0, "fail": 1}
+
+    headers = {"Authorization": f"Bearer {settings.COLLECTOR_SERVICE_TOKEN}"}
+    body = {
+        "kits": [kit_id],
+        "include_posts": True,
+        "include_pdfs": True,
+        "post_limit": settings.SIBLING_IMPORT_POST_LIMIT,
+        "pdf_limit": settings.SIBLING_IMPORT_PDF_LIMIT,
+        "prefer_mcp": True,
+    }
+    with httpx.Client(timeout=180.0) as client:
+        resp = client.post(
+            f"{settings.API_INTERNAL_URL.rstrip('/')}/v1/sibling/import",
+            json=body,
+            headers=headers,
+        )
+    if resp.status_code >= 400:
+        logger.warning("Sibling import failed %s: %s", row["source_id"], resp.text[:300])
+        return {"in": 0, "dedup": 0, "out": 0, "fail": 1}
+    data = resp.json()
+    counts = {
+        "in": int(data.get("posts_out", 0)) + int(data.get("posts_dup", 0)) + int(data.get("pdfs_out", 0)) + int(data.get("pdfs_dup", 0)),
+        "dedup": int(data.get("posts_dup", 0)) + int(data.get("pdfs_dup", 0)),
+        "out": int(data.get("posts_out", 0)) + int(data.get("pdfs_out", 0)),
+        "fail": len(data.get("errors") or []),
+    }
+    logger.info("sibling import %s counts %s", row["source_id"], counts)
+    return counts
+
+
 def run_once(source_id: str | None = None, force: bool = False) -> list[dict[str, Any]]:
     now = datetime.now(UTC)
     results: list[dict[str, Any]] = []
@@ -147,8 +206,11 @@ def run_once(source_id: str | None = None, force: bool = False) -> list[dict[str
         if not force and not _due(row["source_id"], row.get("schedule_cron"), now):
             continue
         try:
-            items = _gather(row, kind)
-            counts = _submit(row, items) if items else {"in": 0, "dedup": 0, "out": 0, "fail": 0}
+            if kind == "sibling_archive":
+                counts = _import_sibling(row)
+            else:
+                items = _gather(row, kind)
+                counts = _submit(row, items) if items else {"in": 0, "dedup": 0, "out": 0, "fail": 0}
             _LAST_FIRE[row["source_id"]] = now
             results.append({"source_id": row["source_id"], "kind": kind, "counts": counts})
         except Exception:

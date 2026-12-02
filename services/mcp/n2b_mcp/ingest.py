@@ -180,6 +180,56 @@ async def list_jobs(
     return cast(list[Any], await _api_request("GET", "/v1/jobs", params=params))
 
 
+@mcp.tool()
+async def list_sibling_kits() -> dict[str, Any]:
+    """List the four all-news kits (AI, Gov, Police, Tech-Law), MCP health, and archive mounts."""
+    return cast(dict[str, Any], await _api_request("GET", "/v1/sibling/kits"))
+
+
+@mcp.tool()
+async def search_sibling_news(
+    query: str,
+    kits: list[str] | None = None,
+    date: str | None = None,
+    limit: int = 8,
+) -> dict[str, Any]:
+    """Search historical news across sibling kits via their MCP search_rag / list_posts tools."""
+    payload: dict[str, Any] = {"query": query, "limit": limit}
+    if kits:
+        payload["kits"] = kits
+    if date:
+        payload["date"] = date
+    return cast(dict[str, Any], await _api_request("POST", "/v1/sibling/search", json_body=payload))
+
+
+@mcp.tool()
+async def import_sibling_archives(
+    kits: list[str] | None = None,
+    date: str | None = None,
+    q: str | None = None,
+    include_posts: bool = True,
+    include_pdfs: bool = True,
+    post_limit: int = 8,
+    pdf_limit: int = 3,
+    prefer_mcp: bool = True,
+) -> dict[str, Any]:
+    """Pull posts and PDF digests from AI/Gov/Police/Tech-Law archives into News-to-Biz sources."""
+    payload: dict[str, Any] = {
+        "include_posts": include_posts,
+        "include_pdfs": include_pdfs,
+        "post_limit": post_limit,
+        "pdf_limit": pdf_limit,
+        "prefer_mcp": prefer_mcp,
+    }
+    if kits:
+        payload["kits"] = kits
+    if date:
+        payload["date"] = date
+    if q:
+        payload["q"] = q
+    return cast(dict[str, Any], await _api_request("POST", "/v1/sibling/import", json_body=payload))
+
+
 class BearerAuthMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request, call_next):
         if request.url.path == "/health":

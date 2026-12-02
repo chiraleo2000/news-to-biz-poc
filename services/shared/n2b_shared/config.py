@@ -19,11 +19,25 @@ class Settings(BaseSettings):
     NEO4J_USER: str = "neo4j"
     NEO4J_PASSWORD: str = ""
 
-    EMBED_PROVIDER: str = "local"  # local | tei
+    EMBED_PROVIDER: str = "local"  # local | tei | bedrock
     EMBED_TEI_URL: str = "http://embed:8080"
-    LLM_PROVIDER: str = "mock"  # mock | anthropic | gemini
+    BEDROCK_EMBED_MODEL_ID: str = "cohere.embed-multilingual-v3"
+    BEDROCK_FAST_MODEL_ID: str = "global.anthropic.claude-haiku-4-5-20251001-v1:0"
+    # Step 2 / Step 6 tunables
+    SIMHASH_NEAR_DUP_BITS: int = 2
+    REWRITE_COSINE_THRESHOLD: float = 0.93
+    EVENT_MERGE_COSINE: float = 0.86
+    LINE_CHANNEL_SECRET: str = ""
+    LLM_PROVIDER: str = "mock"  # mock | bedrock
     LLM_PRIMARY_MODEL: str = "claude-sonnet-4-5"
     LLM_FAST_MODEL: str = "claude-haiku-4-5"
+    AWS_BEARER_TOKEN_BEDROCK: str = ""
+    AWS_ACCESS_KEY_ID: str = ""
+    AWS_SECRET_ACCESS_KEY: str = ""
+    BEDROCK_REGION: str = "us-east-1"
+    BEDROCK_MODEL_ID: str = "global.anthropic.claude-sonnet-4-5-20250929-v1:0"
+    BEDROCK_MAX_TOKENS: int = 4096
+    CLOUD_LLM_TIMEOUT: int = 180
 
     JWT_SECRET: str = ""
     JWT_TTL_MINUTES: int = 720
@@ -46,7 +60,18 @@ class Settings(BaseSettings):
     FETCH_TIMEOUT_SEC: float = 20.0
     FETCH_MAX_BYTES: int = 2_000_000
     FETCH_MIN_INTERVAL_SEC: float = 0.4
-    COLLECTOR_SERVICE_TOKEN: str = "n2b_collector_internal"
+    COLLECTOR_SERVICE_TOKEN: str = "n2b_collector_internal"  # noqa: S105 - dev default, overridden via .env
+
+    # Sibling all-news kits (AI / Gov / Police / Tech-Law)
+    SIBLING_ROOT: str = "/siblings"
+    SIBLING_MCP_HOST: str = "host.docker.internal"
+    SIBLING_GATEWAY_URL: str = "http://host.docker.internal:8790"
+    SIBLING_MCP_AI_URL: str = ""
+    SIBLING_MCP_GOV_URL: str = ""
+    SIBLING_MCP_POLICE_URL: str = ""
+    SIBLING_MCP_TECHLAW_URL: str = ""
+    SIBLING_IMPORT_POST_LIMIT: int = 8
+    SIBLING_IMPORT_PDF_LIMIT: int = 3
 
 
 @lru_cache

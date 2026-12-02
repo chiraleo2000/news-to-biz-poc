@@ -4,6 +4,26 @@ networks:
   n2b:
     driver: bridge
 
+x-sibling-env: &sibling-env
+  SIBLING_ROOT: /siblings
+  SIBLING_MCP_HOST: ${SIBLING_MCP_HOST:-host.docker.internal}
+  SIBLING_GATEWAY_URL: ${SIBLING_GATEWAY_URL:-http://host.docker.internal:8790}
+  SIBLING_MCP_AI_URL: ${SIBLING_MCP_AI_URL:-}
+  SIBLING_MCP_GOV_URL: ${SIBLING_MCP_GOV_URL:-}
+  SIBLING_MCP_POLICE_URL: ${SIBLING_MCP_POLICE_URL:-}
+  SIBLING_MCP_TECHLAW_URL: ${SIBLING_MCP_TECHLAW_URL:-}
+  SIBLING_IMPORT_POST_LIMIT: ${SIBLING_IMPORT_POST_LIMIT:-8}
+  SIBLING_IMPORT_PDF_LIMIT: ${SIBLING_IMPORT_PDF_LIMIT:-3}
+
+x-sibling-volumes: &sibling-volumes
+  - ${SIBLING_AI_DATA:-../ai-news/data}:/siblings/ai/data:ro
+  - ${SIBLING_AI_DOCUMENT:-../ai-news/Document}:/siblings/ai/Document:ro
+  - ${SIBLING_GOV_DATA:-../gov-news-thailand/data}:/siblings/gov/data:ro
+  - ${SIBLING_GOV_DOCUMENT:-../gov-news-thailand/Document}:/siblings/gov/Document:ro
+  - ${SIBLING_POLICE_DATA:-../police-news-intel-kit/github-pages/data}:/siblings/police/data:ro
+  - ${SIBLING_TECHLAW_DATA:-../tech-law-thailand/data}:/siblings/tech-law/data:ro
+  - ${SIBLING_TECHLAW_DOCUMENTS:-../tech-law-thailand/Documents}:/siblings/tech-law/Documents:ro
+
 services:
   postgres:
     image: pgvector/pgvector:pg16
@@ -102,6 +122,10 @@ services:
       COLLECTOR_SERVICE_TOKEN: ${COLLECTOR_SERVICE_TOKEN:-n2b_collector_internal}
       FETCH_PROVIDER: ${FETCH_PROVIDER:-http_bs4}
       SEARCH_PROVIDER: ${SEARCH_PROVIDER:-searxng}
+      <<: *sibling-env
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes: *sibling-volumes
     ports:
       - "127.0.0.1:${N2B_API_PORT:-8000}:8000"
     depends_on:
@@ -130,6 +154,10 @@ services:
       API_INTERNAL_URL: http://api:8000
       SEARXNG_URL: ${SEARXNG_URL:-http://searxng:8080}
       CRAWL4AI_URL: ${CRAWL4AI_URL:-http://crawl4ai:11235}
+      <<: *sibling-env
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes: *sibling-volumes
     ports:
       - "127.0.0.1:${N2B_MCP_PORT:-8101}:8101"
     depends_on:
@@ -182,6 +210,10 @@ services:
       CRAWL4AI_URL: ${CRAWL4AI_URL:-http://crawl4ai:11235}
       FETCH_PROVIDER: ${FETCH_PROVIDER:-http_bs4}
       SEARCH_PROVIDER: ${SEARCH_PROVIDER:-searxng}
+      <<: *sibling-env
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes: *sibling-volumes
     depends_on:
       api:
         condition: service_healthy
@@ -248,6 +280,14 @@ services:
       NEO4J_URI: bolt://neo4j:7687
       NEO4J_USER: ${NEO4J_USER:-neo4j}
       NEO4J_PASSWORD: ${NEO4J_PASSWORD:?set in .env}
+      LLM_PROVIDER: ${LLM_PROVIDER:-mock}
+      AWS_BEARER_TOKEN_BEDROCK: ${AWS_BEARER_TOKEN_BEDROCK:-}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      BEDROCK_REGION: ${BEDROCK_REGION:-us-east-1}
+      BEDROCK_MODEL_ID: ${BEDROCK_MODEL_ID:-global.anthropic.claude-sonnet-4-5-20250929-v1:0}
+      BEDROCK_MAX_TOKENS: ${BEDROCK_MAX_TOKENS:-4096}
+      CLOUD_LLM_TIMEOUT: ${CLOUD_LLM_TIMEOUT:-180}
       VAULT_DIR: /vault
     volumes:
       - ./vault:/vault

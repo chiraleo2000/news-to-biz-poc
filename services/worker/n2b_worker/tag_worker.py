@@ -21,6 +21,8 @@ from n2b_shared.queue import (
     xadd_json,
     xreadgroup_json,
 )
+
+# STREAM_STEP7 is still ensured for analyze worker handoff from Step 6.
 from psycopg.types.json import Jsonb
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -45,7 +47,31 @@ def _load_keywords_and_synonyms(cur) -> tuple[list[dict[str, Any]], dict[str, li
     return kws, syn_map
 
 
-def _score_document(title: str, text: str, doc_type: str, kws: list[dict[str, Any]], syn_map: dict[str, list[str]]) -> tuple[list[dict[str, Any]], list[str], list[str], float]:
+def _keyword_hit(
+    kw: dict[str, Any],
+    syns: list[str],
+    title_l: str,
+    text_l: str,
+) -> tuple[float, list[str]] | None:
+    term_l = str(kw["term"]).lower()
+    in_title = term_l in title_l
+    in_body = term_l in text_l
+    syn_hit = [s for s in syns if s.lower() in text_l or s.lower() in title_l]
+    if not (in_title or in_body or syn_hit):
+        return None
+    base = float(kw["weight"]) * (0.45 if in_title else 0.28)
+    if syn_hit:
+        base += 0.12
+    return base, syn_hit
+
+
+def _score_document(
+    title: str,
+    text: str,
+    doc_type: str,
+    kws: list[dict[str, Any]],
+    syn_map: dict[str, list[str]],
+) -> tuple[list[dict[str, Any]], list[str], list[str], float]:
     title_l = (title or "").lower()
     text_l = (text or "").lower()
     matched_kw: list[dict[str, Any]] = []
@@ -54,24 +80,16 @@ def _score_document(title: str, text: str, doc_type: str, kws: list[dict[str, An
     raw_score = 0.0
 
     for kw in kws:
-        term = kw["term"]
-        term_l = term.lower()
-        syns = syn_map.get(kw["keyword_id"], [])
-        in_title = term_l in title_l
-        in_body = term_l in text_l
-        syn_hit = [s for s in syns if s.lower() in text_l or s.lower() in title_l]
+        hit = _keyword_hit(kw, syn_map.get(kw["keyword_id"], []), title_l, text_l)
+        if not hit:
+            continue
+        base, syn_hit = hit
+        matched_syns.extend(syn_hit)
+        matched_kw.append({"term": kw["term"], "score": round(min(1.0, base + 0.35), 2)})
+        topic_tags.add(kw["bucket"])
+        raw_score += base
 
-        if in_title or in_body or syn_hit:
-            base = float(kw["weight"]) * (0.45 if in_title else 0.28)
-            if syn_hit:
-                base += 0.12
-                matched_syns.extend(syn_hit)
-            score = round(min(1.0, base + 0.35), 2)
-            matched_kw.append({"term": term, "score": score})
-            topic_tags.add(kw["bucket"])
-            raw_score += base
-
-    # Baseline signal boost for domain-core types (law / agency / presales / postsales / capability)
+    # Baseline signal boost for domain-core types (law / agency / report)
     if doc_type in ("law", "agency", "report") and raw_score < 0.4:
         raw_score += 0.38
         topic_tags.add(doc_type)
@@ -84,13 +102,13 @@ def _score_document(title: str, text: str, doc_type: str, kws: list[dict[str, An
 
 
 def _route_o3(r, msg_payload: dict[str, Any], doc_type: str) -> list[str]:
+    # Dataflow: Step4 always; law → Step5 (which forwards 6/7); news/agency/report → Step6
+    # then Step6 enqueues Step7→Step8 so signals exist before ontology/opportunity.
     targets = [STREAM_STEP4]
     if doc_type == "law":
         targets.append(STREAM_STEP5)
-    if doc_type in ("line", "news", "agency", "report"):
+    elif doc_type in ("line", "news", "agency", "report"):
         targets.append(STREAM_STEP6)
-    if doc_type in ("news", "agency", "report"):
-        targets.append(STREAM_STEP7)
 
     for stream in targets:
         xadd_json(r, stream, msg_payload)

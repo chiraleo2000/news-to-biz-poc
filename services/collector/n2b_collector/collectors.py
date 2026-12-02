@@ -7,13 +7,15 @@ from xml.etree import ElementTree
 
 import feedparser
 import httpx
-
 from n2b_shared.providers import fetch_url, search_web
 from n2b_shared.providers.base import ProviderUnavailable
 
 logger = logging.getLogger(__name__)
 
-COLLECTOR_KINDS = ("rss", "url_list", "sitemap", "keyword_search", "catalog")
+COLLECTOR_KINDS = ("rss", "url_list", "sitemap", "keyword_search", "catalog", "sibling_archive")
+HTTP_PREFIX = "http://"
+HTTPS_PREFIX = "https://"
+HTTP_URL_PREFIXES = (HTTP_PREFIX, HTTPS_PREFIX)
 
 
 @dataclass
@@ -50,7 +52,7 @@ def collect_rss(feed_url: str, limit: int = 20, fetch_provider: str | None = Non
     items: list[Item] = []
     for entry in (parsed.entries or [])[:limit]:
         link = str(getattr(entry, "link", "") or "")
-        if not link.startswith(("http://", "https://")):
+        if not link.startswith(HTTP_URL_PREFIXES):
             continue
         published = str(getattr(entry, "published", "") or "") or None
         title = str(getattr(entry, "title", "") or link)
@@ -63,7 +65,7 @@ def collect_rss(feed_url: str, limit: int = 20, fetch_provider: str | None = Non
 def collect_url_list(urls: list[str], limit: int = 20, fetch_provider: str | None = None) -> list[Item]:
     items: list[Item] = []
     for url in urls[:limit]:
-        if not str(url).startswith(("http://", "https://")):
+        if not str(url).startswith(HTTP_URL_PREFIXES):
             continue
         item = _fetch_item(str(url), str(url), None, fetch_provider)
         if item:
@@ -78,17 +80,37 @@ def collect_sitemap(sitemap_url: str, limit: int = 20, fetch_provider: str | Non
         body = resp.text
     urls: list[str] = []
     try:
-        root = ElementTree.fromstring(body)
+        root = ElementTree.fromstring(body)  # noqa: S314 - sitemap from an admin-approved source; size-capped by httpx
     except ElementTree.ParseError:
         return []
     for node in root.iter():
         if node.tag.endswith("loc") and node.text:
             loc = node.text.strip()
-            if loc.startswith(("http://", "https://")) and not loc.endswith(".xml"):
+            if loc.startswith(HTTP_URL_PREFIXES) and not loc.endswith(".xml"):
                 urls.append(loc)
         if len(urls) >= limit:
             break
     return collect_url_list(urls, limit=limit, fetch_provider=fetch_provider)
+
+
+def _append_search_hits(
+    items: list[Item],
+    seen: set[str],
+    hits: list,
+    limit: int,
+    fetch_provider: str | None,
+) -> bool:
+    """Append fetched hits. Returns True when the item limit is reached."""
+    for hit in hits:
+        if hit.url in seen:
+            continue
+        seen.add(hit.url)
+        item = _fetch_item(hit.url, hit.title, None, fetch_provider)
+        if item:
+            items.append(item)
+        if len(items) >= limit:
+            return True
+    return False
 
 
 def collect_keyword_search(terms: list[str], limit: int = 5, fetch_provider: str | None = None) -> list[Item]:
@@ -102,15 +124,8 @@ def collect_keyword_search(terms: list[str], limit: int = 5, fetch_provider: str
         except (ProviderUnavailable, ValueError) as exc:
             logger.warning("Search skipped for %s: %s", term, exc)
             continue
-        for hit in hits:
-            if hit.url in seen:
-                continue
-            seen.add(hit.url)
-            item = _fetch_item(hit.url, hit.title, None, fetch_provider)
-            if item:
-                items.append(item)
-            if len(items) >= limit:
-                return items
+        if _append_search_hits(items, seen, hits, limit, fetch_provider):
+            return items
     return items
 
 

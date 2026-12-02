@@ -8,10 +8,10 @@ from dataclasses import dataclass
 from typing import Any
 
 from n2b_shared.config import get_settings
-from n2b_shared.providers import fetch_url
-from n2b_shared.providers.base import ProviderUnavailable
 from n2b_shared.db import get_conn, run_migrations
 from n2b_shared.embeddings import embed_texts, format_pgvector
+from n2b_shared.providers import fetch_url
+from n2b_shared.providers.base import ProviderUnavailable
 from n2b_shared.queue import (
     GROUP_INGEST,
     GROUP_TAG,

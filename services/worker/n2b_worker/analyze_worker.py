@@ -50,17 +50,174 @@ _ENTITY_CATALOG = [
 ]
 
 _SECTION_RE = re.compile(r"(มาตรา\s*\d+(?:/\d+)?)\s+([^\n]+)")
+_CLASS_RE = re.compile(r"[A-Za-z]\w*", re.ASCII)
+_REL_RE = re.compile(r"[A-Z]\w*", re.ASCII)
+_SQL_RAW_BY_ID = "SELECT * FROM raw_records WHERE raw_id = %s"
+_TH_EVIDENCE = "หลักฐาน"
+_TH_PROJECT = "โครงการ"
+_TH_PILOT = "นำร่อง"
+_FIT_TOKENS = (
+    "deepfake",
+    "สกมช.",
+    "ai gateway",
+    "soc",
+    _TH_EVIDENCE,
+    "ทบทวนระบบ ai",
+    "เครือข่าย",
+    "pdpa",
+    "คลาวด์",
+    "ไซเบอร์",
+    "การศึกษา",
+    "มูลนิธิ",
+    "ai",
+    "กฎหมาย",
+)
+_SALES_TOKENS = (_TH_PROJECT, _TH_PILOT, "ต่อสัญญา", "บำรุง")
+_ALLOWED_REL = {
+    "REQUIRES",
+    "PERFORMS",
+    "REPORTS",
+    "MAY_ADDRESS",
+    "AMENDS",
+    "RESPONSIBLE_FOR",
+    "CITES",
+    "RELATED_TO",
+}
+_GRAPH_SYSTEM = """You extract a knowledge graph from one Thai or English source document for a govtech sales desk.
+Return one JSON object only, with no markdown.
+Schema:
+{"nodes":[{"id":"STABLE_ID","class":"Actor|Agency|Capability|Process|PainPoint|Threat|Law|Policy|Context|Entity","name":"display name"}],
+ "edges":[{"from":"STABLE_ID","rel":"REQUIRES|PERFORMS|REPORTS|MAY_ADDRESS|AMENDS|RESPONSIBLE_FOR|CITES","to":"STABLE_ID","quote":"short evidence quote from the text"}]}
+Rules:
+- Use only the classes and relations listed above.
+- Ids are ASCII letters, digits, and underscore, and start with a letter.
+- Every edge endpoint must be a node id.
+- Return 2 to 8 nodes. Omit a relation when the text does not support it.
+- Quotes must be copied from the document and stay under 180 characters.
+"""
 
 
-def _extract_entities_and_edges(rec: dict[str, Any]) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
-    text = rec.get("text_normalized") or ""
-    raw_id = rec["raw_id"]
+def _safe_graph_id(value: str, fallback: str) -> str:
+    raw = re.sub(r"\W", "_", (value or "").strip(), flags=re.ASCII)
+    raw = re.sub(r"_+", "_", raw).strip("_")
+    if not raw or not raw[0].isalpha():
+        raw = fallback
+    return raw[:80]
+
+
+def _nodes_from_bedrock(nodes_in: list[Any], bucket: Any) -> dict[str, dict[str, Any]]:
     nodes_map: dict[str, dict[str, Any]] = {}
+    for index, node in enumerate(nodes_in):
+        if not isinstance(node, dict):
+            continue
+        name = str(node.get("name") or "").strip()
+        if not name:
+            continue
+        canonical_id = _safe_graph_id(str(node.get("id") or ""), f"N{index}")
+        class_name = str(node.get("class") or "Entity")
+        if not _CLASS_RE.fullmatch(class_name):
+            class_name = "Entity"
+        nodes_map[canonical_id] = {
+            "id": canonical_id,
+            "class": class_name,
+            "name": name[:240],
+            "bucket": bucket,
+        }
+    return nodes_map
 
+
+def _edges_from_bedrock(
+    edges_in: list[Any],
+    nodes_map: dict[str, dict[str, Any]],
+    evidence_id: str,
+) -> tuple[list[dict[str, Any]], str]:
+    quote = ""
+    edges: list[dict[str, Any]] = []
+    for edge in edges_in:
+        if not isinstance(edge, dict):
+            continue
+        source = _safe_graph_id(str(edge.get("from") or ""), "")
+        target = _safe_graph_id(str(edge.get("to") or ""), "")
+        relation = str(edge.get("rel") or "RELATED_TO")
+        if source not in nodes_map or target not in nodes_map or source == target:
+            continue
+        if relation not in _ALLOWED_REL or not _REL_RE.fullmatch(relation):
+            relation = "RELATED_TO"
+        edge_quote = str(edge.get("quote") or "").strip()
+        if edge_quote and not quote:
+            quote = edge_quote[:180]
+        edges.append({"from": source, "rel": relation, "to": target, "evidence": evidence_id})
+    return edges, quote
+
+
+def _normalize_bedrock_graph(
+    rec: dict[str, Any], data: dict[str, Any]
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]] | None:
+    raw_id = rec["raw_id"]
+    nodes_in = data.get("nodes")
+    if not isinstance(nodes_in, list):
+        return None
+    nodes_map = _nodes_from_bedrock(nodes_in, rec.get("bucket"))
+    if not nodes_map:
+        return None
+
+    evidence_id = f"EV-{raw_id}-1"
+    edges_in = data.get("edges") if isinstance(data.get("edges"), list) else []
+    edges, quote = _edges_from_bedrock(edges_in, nodes_map, evidence_id)
+    if not quote:
+        quote = (rec.get("text_normalized") or "")[:160]
+    evidence_spans = [
+        {
+            "id": evidence_id,
+            "doc_id": raw_id,
+            "page": 1,
+            "start": 0,
+            "end": len(quote),
+            "quote": quote,
+        }
+    ]
+    return list(nodes_map.values()), edges, evidence_spans
+
+
+def _extract_with_bedrock(
+    rec: dict[str, Any],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]] | None:
+    settings = get_settings()
+    if settings.LLM_PROVIDER.strip().lower() != "bedrock":
+        return None
+    from n2b_shared.bedrock import bedrock_configured, converse_text, extract_json_object
+
+    if not bedrock_configured():
+        logger.error("LLM_PROVIDER=bedrock but no Bedrock credentials are set")
+        return None
+    text = (rec.get("text_normalized") or "")[:8000]
+    title = rec.get("title") or rec["raw_id"]
+    user = f"Title: {title}\nType: {rec.get('type')}\nBucket: {rec.get('bucket')}\n\nDocument:\n{text}"
+    try:
+        raw = converse_text(system=_GRAPH_SYSTEM, user=user, temperature=0.1)
+        parsed = extract_json_object(raw)
+    except Exception:
+        logger.exception("Bedrock graph extraction failed for %s", rec.get("raw_id"))
+        return None
+    normalized = _normalize_bedrock_graph(rec, parsed)
+    if normalized is None:
+        logger.warning("Bedrock graph for %s had no usable nodes", rec.get("raw_id"))
+        return None
+    logger.info(
+        "Bedrock graph for %s nodes=%s edges=%s",
+        rec["raw_id"],
+        len(normalized[0]),
+        len(normalized[1]),
+    )
+    return normalized
+
+
+def _catalog_nodes(rec: dict[str, Any], text_l: str) -> dict[str, dict[str, Any]]:
+    nodes_map: dict[str, dict[str, Any]] = {}
     for keyword, cid, cls_name, label in _ENTITY_CATALOG:
-        if keyword.lower() in text.lower():
+        if keyword.lower() in text_l:
             nodes_map[cid] = {"id": cid, "class": cls_name, "name": label, "bucket": rec["bucket"]}
-
+    raw_id = rec["raw_id"]
     if rec.get("event_date"):
         evt_id = f"EVT-{raw_id}"
         nodes_map[evt_id] = {
@@ -70,11 +227,41 @@ def _extract_entities_and_edges(rec: dict[str, Any]) -> tuple[list[dict[str, Any
             "props": {"start": str(rec["event_date"])},
             "bucket": rec["bucket"],
         }
-
     if not nodes_map:
         doc_node = f"DOC-{raw_id}"
-        nodes_map[doc_node] = {"id": doc_node, "class": "Entity", "name": rec.get("title") or raw_id, "bucket": rec["bucket"]}
+        nodes_map[doc_node] = {
+            "id": doc_node,
+            "class": "Entity",
+            "name": rec.get("title") or raw_id,
+            "bucket": rec["bucket"],
+        }
+    return nodes_map
 
+
+def _catalog_edges(ids: set[str], ev_id: str, *, counter: bool) -> list[dict[str, Any]]:
+    edges: list[dict[str, Any]] = []
+    if "ORG-DE" in ids and "ORG-NCSA" in ids:
+        edges.append({"from": "ORG-DE", "rel": "RESPONSIBLE_FOR", "to": "ORG-NCSA", "evidence": ev_id})
+    if "POL-GOV-AI-PLAN" in ids and "PROC-AI-REVIEW" in ids:
+        edges.append({"from": "POL-GOV-AI-PLAN", "rel": "REQUIRES", "to": "PROC-AI-REVIEW", "evidence": ev_id})
+    for ag in ("AGENCY-A", "AGENCY-B", "AGENCY-C"):
+        if ag in ids and "PROC-AI-REVIEW" in ids:
+            edges.append({"from": ag, "rel": "PERFORMS", "to": "PROC-AI-REVIEW", "evidence": ev_id})
+        if ag in ids and "PAIN-EVIDENCE-REWORK" in ids and not counter:
+            edges.append({"from": ag, "rel": "REPORTS", "to": "PAIN-EVIDENCE-REWORK", "evidence": ev_id})
+    if "CAP-BETIMES-AI-GW" in ids and "PAIN-EVIDENCE-REWORK" in ids:
+        edges.append({"from": "CAP-BETIMES-AI-GW", "rel": "MAY_ADDRESS", "to": "PAIN-EVIDENCE-REWORK", "evidence": ev_id})
+    return edges
+
+
+def _extract_entities_and_edges(rec: dict[str, Any]) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    bedrock_graph = _extract_with_bedrock(rec)
+    if bedrock_graph is not None:
+        return bedrock_graph
+
+    text = rec.get("text_normalized") or ""
+    raw_id = rec["raw_id"]
+    nodes_map = _catalog_nodes(rec, text.lower())
     nodes = list(nodes_map.values())
     quote = text[:160]
     ev_id = f"EV-{raw_id}-1"
@@ -88,24 +275,9 @@ def _extract_entities_and_edges(rec: dict[str, Any]) -> tuple[list[dict[str, Any
             "quote": quote,
         }
     ]
-
-    edges: list[dict[str, Any]] = []
-    ids = set(nodes_map.keys())
-    if "ORG-DE" in ids and "ORG-NCSA" in ids:
-        edges.append({"from": "ORG-DE", "rel": "RESPONSIBLE_FOR", "to": "ORG-NCSA", "evidence": ev_id})
-    if "POL-GOV-AI-PLAN" in ids and "PROC-AI-REVIEW" in ids:
-        edges.append({"from": "POL-GOV-AI-PLAN", "rel": "REQUIRES", "to": "PROC-AI-REVIEW", "evidence": ev_id})
-    for ag in ("AGENCY-A", "AGENCY-B", "AGENCY-C"):
-        if ag in ids and "PROC-AI-REVIEW" in ids:
-            edges.append({"from": ag, "rel": "PERFORMS", "to": "PROC-AI-REVIEW", "evidence": ev_id})
-        if ag in ids and "PAIN-EVIDENCE-REWORK" in ids and not rec.get("is_counter_evidence"):
-            edges.append({"from": ag, "rel": "REPORTS", "to": "PAIN-EVIDENCE-REWORK", "evidence": ev_id})
-    if "CAP-BETIMES-AI-GW" in ids and "PAIN-EVIDENCE-REWORK" in ids:
-        edges.append({"from": "CAP-BETIMES-AI-GW", "rel": "MAY_ADDRESS", "to": "PAIN-EVIDENCE-REWORK", "evidence": ev_id})
-
+    edges = _catalog_edges(set(nodes_map.keys()), ev_id, counter=bool(rec.get("is_counter_evidence")))
     if not edges and len(nodes) >= 2:
         edges.append({"from": nodes[0]["id"], "rel": "CITES", "to": nodes[1]["id"], "evidence": ev_id})
-
     return nodes, edges, evidence_spans
 
 
@@ -147,26 +319,42 @@ def _write_obsidian_note(cur, rec: dict[str, Any], nodes: list[dict[str, Any]], 
 
 
 def _project_to_neo4j(rec: dict[str, Any], nodes: list[dict[str, Any]], edges: list[dict[str, Any]]) -> None:
+    """Upsert graph nodes by canonical_id only.
+
+    MERGE must key on `:Entity {canonical_id}` alone. Including a secondary
+    class label in the MERGE pattern fails when the same id already exists
+    under a different class (Neo4j uniqueness on canonical_id).
+    """
     driver = get_neo4j_driver()
     with driver, driver.session() as session:
         for n in nodes:
             lbl = n.get("class", "Entity")
-            if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", lbl):
+            if not _CLASS_RE.fullmatch(lbl):
                 lbl = "Entity"
-            node_cypher = cast(
-                LiteralString,
-                f"""
-                    MERGE (x:Entity:{lbl} {{canonical_id: $cid}})
-                    SET x.name = $name, x.bucket = $bucket, x.last_raw_id = $raw_id
-                    """,
-            )
             session.run(
-                node_cypher,
+                """
+                MERGE (x:Entity {canonical_id: $cid})
+                SET x.name = $name,
+                    x.bucket = $bucket,
+                    x.last_raw_id = $raw_id,
+                    x.entity_class = $lbl
+                """,
                 cid=n["id"],
                 name=n["name"],
                 bucket=n.get("bucket", rec["bucket"]),
                 raw_id=rec["raw_id"],
+                lbl=lbl,
             ).consume()
+            if lbl != "Entity":
+                label_cypher = cast(
+                    LiteralString,
+                    f"""
+                    MATCH (x:Entity {{canonical_id: $cid}})
+                    WHERE NOT x:{lbl}
+                    SET x:{lbl}
+                    """,
+                )
+                session.run(label_cypher, cid=n["id"]).consume()
         for e in edges:
             rel = e.get("rel", "RELATED_TO")
             if not re.fullmatch(r"[A-Z][A-Z0-9_]*", rel):
@@ -192,7 +380,7 @@ def _project_to_neo4j(rec: dict[str, Any], nodes: list[dict[str, Any]], edges: l
 def _run_step4_graph(raw_id: str) -> None:
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("SELECT * FROM raw_records WHERE raw_id = %s", (raw_id,))
+            cur.execute(_SQL_RAW_BY_ID, (raw_id,))
             rec = cur.fetchone()
             if not rec:
                 return
@@ -234,66 +422,75 @@ def _run_step4_graph(raw_id: str) -> None:
     logger.info("Step 4 Graph + Obsidian completed for %s (%d nodes, %d edges)", raw_id, len(nodes), len(edges))
 
 
+def _index_law_sections(base_laws: list[dict[str, Any]]) -> dict[str, tuple[str, str]]:
+    existing: dict[str, tuple[str, str]] = {}
+    for law in base_laws:
+        law_id = law["fields"].get("law_id") or law["record_id"]
+        for sec in law["fields"].get("sections", []):
+            existing[str(sec.get("section_no", ""))] = (law_id, sec.get("text", ""))
+    return existing
+
+
+def _delta_for_section(
+    sec_header: str,
+    sec_no: str,
+    new_body: str,
+    existing_sections: dict[str, tuple[str, str]],
+    origin_key: str | None,
+) -> dict[str, Any] | None:
+    if sec_no not in existing_sections:
+        return {
+            "law_id": origin_key or "LAW-NEW",
+            "section_no": sec_no,
+            "change": "added",
+            "impact_summary": f"เพิ่ม{sec_header} ใหม่",
+            "new_text": new_body[:200],
+        }
+    law_id, old_body = existing_sections[sec_no]
+    ratio = difflib.SequenceMatcher(None, old_body, new_body).ratio()
+    if ratio >= 0.98:
+        return None
+    return {
+        "law_id": law_id,
+        "section_no": sec_no,
+        "change": "amended",
+        "impact_summary": f"ปรับปรุง{sec_header} (ความคล้ายเดิม {round(ratio * 100, 1)}%)",
+        "new_text": new_body[:200],
+    }
+
+
+def _build_law_deltas(rec: dict[str, Any], existing_sections: dict[str, tuple[str, str]]) -> list[dict[str, Any]]:
+    text = rec.get("text_normalized") or ""
+    deltas: list[dict[str, Any]] = []
+    for match in _SECTION_RE.finditer(text):
+        sec_header = match.group(1)
+        sec_no = sec_header.replace("มาตรา", "").strip()
+        delta = _delta_for_section(sec_header, sec_no, match.group(2).strip(), existing_sections, rec.get("origin_key"))
+        if delta:
+            deltas.append(delta)
+    if not deltas:
+        deltas.append(
+            {
+                "law_id": rec.get("origin_key") or "LAW-REF",
+                "section_no": "1",
+                "change": "added",
+                "impact_summary": f"บันทึกข้อกำหนดกฎหมายใหม่จาก {rec.get('title') or rec['raw_id']}",
+                "new_text": text[:200],
+            }
+        )
+    return deltas
+
+
 def _run_step5_law_diff(raw_id: str, r) -> None:
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("SELECT * FROM raw_records WHERE raw_id = %s", (raw_id,))
+            cur.execute(_SQL_RAW_BY_ID, (raw_id,))
             rec = cur.fetchone()
             if not rec:
                 return
 
             cur.execute("SELECT * FROM internal_records WHERE db_target IN ('laws', 'standards')")
-            base_laws = cur.fetchall()
-
-            existing_sections: dict[str, tuple[str, str]] = {}
-            for law in base_laws:
-                law_id = law["fields"].get("law_id") or law["record_id"]
-                for sec in law["fields"].get("sections", []):
-                    sec_no = str(sec.get("section_no", ""))
-                    existing_sections[sec_no] = (law_id, sec.get("text", ""))
-
-            deltas: list[dict[str, Any]] = []
-            text = rec.get("text_normalized") or ""
-            for match in _SECTION_RE.finditer(text):
-                sec_header = match.group(1)
-                sec_no = sec_header.replace("มาตรา", "").strip()
-                new_body = match.group(2).strip()
-                if sec_no in existing_sections:
-                    law_id, old_body = existing_sections[sec_no]
-                    ratio = difflib.SequenceMatcher(None, old_body, new_body).ratio()
-                    change_type = "amended" if ratio < 0.98 else "unchanged"
-                    if change_type != "unchanged":
-                        deltas.append(
-                            {
-                                "law_id": law_id,
-                                "section_no": sec_no,
-                                "change": change_type,
-                                "impact_summary": f"ปรับปรุง{sec_header} (ความคล้ายเดิม {round(ratio * 100, 1)}%)",
-                                "new_text": new_body[:200],
-                            }
-                        )
-                else:
-                    deltas.append(
-                        {
-                            "law_id": rec.get("origin_key") or "LAW-NEW",
-                            "section_no": sec_no,
-                            "change": "added",
-                            "impact_summary": f"เพิ่ม{sec_header} ใหม่",
-                            "new_text": new_body[:200],
-                        }
-                    )
-
-            if not deltas:
-                deltas.append(
-                    {
-                        "law_id": rec.get("origin_key") or "LAW-REF",
-                        "section_no": "1",
-                        "change": "added",
-                        "impact_summary": f"บันทึกข้อกำหนดกฎหมายใหม่จาก {rec.get('title') or raw_id}",
-                        "new_text": text[:200],
-                    }
-                )
-
+            deltas = _build_law_deltas(rec, _index_law_sections(cur.fetchall()))
             cur.execute(
                 """
                 INSERT INTO analysis_results (result_id, run_id, raw_id, schema_ver, regulatory_deltas, status)
@@ -304,16 +501,64 @@ def _run_step5_law_diff(raw_id: str, r) -> None:
             )
         conn.commit()
 
-    # Forward delta to Step 6 and Step 7 per Dataflow v16
+    # Forward delta to Step 6; Step 6 then chains Step 7 → Step 8.
     xadd_json(r, STREAM_STEP6, {"raw_id": raw_id, "from_step": 5, "deltas": deltas})
-    xadd_json(r, STREAM_STEP7, {"raw_id": raw_id, "from_step": 5, "deltas": deltas})
     logger.info("Step 5 Law Diff completed for %s (%d deltas)", raw_id, len(deltas))
+
+
+def _similarity_pct(cur, raw_id: str, observed_at: Any) -> float:
+    cur.execute("SELECT embedding FROM chunks WHERE raw_id = %s ORDER BY ord ASC LIMIT 1", (raw_id,))
+    ch = cur.fetchone()
+    if not ch or ch["embedding"] is None:
+        return 0.0
+    cur.execute(
+        """
+        SELECT MAX(1.0 - (c.embedding <=> %s::vector)) AS max_sim
+        FROM chunks c
+        JOIN raw_records r ON r.raw_id = c.raw_id
+        WHERE c.raw_id <> %s AND r.observed_at <= %s
+        """,
+        (ch["embedding"], raw_id, observed_at),
+    )
+    sim_row = cur.fetchone()
+    if not sim_row or sim_row["max_sim"] is None:
+        return 0.0
+    return round(max(0.0, min(99.0, float(sim_row["max_sim"]) * 100.0)), 1)
+
+
+def _domain_fit_ids(cur, text_l: str) -> list[str]:
+    cur.execute(
+        "SELECT record_id, db_target, title, fields FROM internal_records "
+        "WHERE db_target IN ('presales', 'postsales', 'capability')"
+    )
+    domain_fit: list[str] = []
+    for ir in cur.fetchall():
+        fields = ir.get("fields") or {}
+        blob = f"{ir.get('title', '')} {fields}".lower()
+        fit_id = fields.get("opp_id") or fields.get("capability_id") or ir["record_id"]
+        if any(tok in blob and tok in text_l for tok in _FIT_TOKENS):
+            domain_fit.append(fit_id)
+        elif ir["db_target"] in ("presales", "postsales") and any(tok in text_l for tok in _SALES_TOKENS):
+            domain_fit.append(fields.get("opp_id") or ir["record_id"])
+    return domain_fit
+
+
+def _signal_type(rec: dict[str, Any], text: str, extra: dict[str, Any]) -> str:
+    if extra.get("from_step") == 5:
+        return "regulatory_change"
+    if rec.get("supersedes_id") or rec.get("event_date"):
+        return "date_set" if rec.get("event_date") else "owner_assigned"
+    if _TH_EVIDENCE in text or "ประเมินซ้ำ" in text:
+        return "cross_agency_repeat"
+    if "เจ้าภาพ" in text or "มอบ" in text:
+        return "owner_assigned"
+    return "new_signal"
 
 
 def _run_step6_signals(raw_id: str, extra: dict[str, Any]) -> None:
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("SELECT * FROM raw_records WHERE raw_id = %s", (raw_id,))
+            cur.execute(_SQL_RAW_BY_ID, (raw_id,))
             rec = cur.fetchone()
             if not rec:
                 return
@@ -321,49 +566,13 @@ def _run_step6_signals(raw_id: str, extra: dict[str, Any]) -> None:
             cur.execute("SELECT value FROM pipeline_settings WHERE key = 'thresholds'")
             srow = cur.fetchone()
             sim_threshold = float((srow["value"] if srow else {}).get("similarity_threshold_pct", 65.0))
-
-            # Compare embedding against earlier chunks
-            cur.execute("SELECT embedding FROM chunks WHERE raw_id = %s ORDER BY ord ASC LIMIT 1", (raw_id,))
-            ch = cur.fetchone()
-            sim_pct = 0.0
-            if ch and ch["embedding"] is not None:
-                cur.execute(
-                    """
-                    SELECT MAX(1.0 - (c.embedding <=> %s::vector)) AS max_sim
-                    FROM chunks c
-                    JOIN raw_records r ON r.raw_id = c.raw_id
-                    WHERE c.raw_id <> %s AND r.observed_at <= %s
-                    """,
-                    (ch["embedding"], raw_id, rec["observed_at"]),
-                )
-                sim_row = cur.fetchone()
-                if sim_row and sim_row["max_sim"] is not None:
-                    sim_pct = round(max(0.0, min(99.0, float(sim_row["max_sim"]) * 100.0)), 1)
-
-            # Domain fit against presales / postsales / capability
+            sim_pct = _similarity_pct(cur, raw_id, rec["observed_at"])
             text = rec.get("text_normalized") or ""
-            cur.execute("SELECT record_id, db_target, title, fields FROM internal_records WHERE db_target IN ('presales', 'postsales', 'capability')")
-            domain_fit: list[str] = []
-            for ir in cur.fetchall():
-                blob = f"{ir.get('title', '')} {ir.get('fields', {})}".lower()
-                if any(tok in blob and tok in text.lower() for tok in ("deepfake", "สกมช.", "ai gateway", "soc", "หลักฐาน", "ทบทวนระบบ ai")):
-                    domain_fit.append(ir["fields"].get("opp_id") or ir["record_id"])
+            domain_fit = _domain_fit_ids(cur, text.lower())
+            sig_type = _signal_type(rec, text, extra)
 
-            # Determine signal type
-            sig_type = "new_signal"
-            if extra.get("from_step") == 5:
-                sig_type = "regulatory_change"
-            elif rec.get("supersedes_id") or rec.get("event_date"):
-                sig_type = "date_set" if rec.get("event_date") else "owner_assigned"
-            elif "หลักฐาน" in text or "ประเมินซ้ำ" in text:
-                sig_type = "cross_agency_repeat"
-            elif "เจ้าภาพ" in text or "มอบ" in text:
-                sig_type = "owner_assigned"
-
-            # Gather counter evidence
             cur.execute("SELECT raw_id FROM raw_records WHERE is_counter_evidence = TRUE")
             counter_ids = [r["raw_id"] for r in cur.fetchall()]
-
             known = sim_pct >= sim_threshold
             sig_id = f"SIG-{raw_id}"
             cur.execute(
@@ -398,32 +607,201 @@ def _run_step6_signals(raw_id: str, extra: dict[str, Any]) -> None:
             )
         conn.commit()
     logger.info("Step 6 Signal completed for %s (type=%s, sim=%.1f%%, known=%s)", raw_id, sig_type, sim_pct, known)
+    # Continue dataflow: Signal Strategy → Ontology Import → Opportunity
+    xadd_json(
+        get_redis(),
+        STREAM_STEP7,
+        {"raw_id": raw_id, "from_step": 6, "signal_id": sig_id, "deltas": extra.get("deltas") or []},
+    )
+
+
+def _partner_matches(text: str, partners: list[dict[str, Any]], limit: int = 3) -> list[dict[str, str]]:
+    text_l = text.lower()
+    scored: list[tuple[int, dict[str, str]]] = []
+    for p in partners:
+        name = str(p.get("name") or "")
+        services = str(p.get("services") or "")
+        role = str(p.get("role") or "")
+        blob = f"{name} {services} {role}".lower()
+        hits = sum(1 for tok in ("ai", "ไซเบอร์", "คลาวด์", "เครือข่าย", "กฎหมาย", _TH_EVIDENCE, "soc", "pdpa") if tok in text_l and tok in blob)
+        if name and (hits or any(w in text_l for w in name.lower().split() if len(w) > 3)):
+            scored.append((hits, {"name": name, "why": role or services or "พาร์ทเนอร์ที่สอดคล้องโจทย์"}))
+    scored.sort(key=lambda x: x[0], reverse=True)
+    return [item for _, item in scored[:limit]] or [
+        {"name": "MS-Partner-BT", "why": "พาร์ทเนอร์หลักงานรัฐ"},
+        {"name": "STntelligence", "why": "AI และกราฟข้อมูล"},
+        {"name": "ITGreen", "why": "จัดหาและพิสูจน์ก่อนขาย"},
+    ]
+
+
+_POSTSALES_TEXT_CUES = ("ต่อสัญญา", "ต่ออายุ", "บำรุงรักษา", "ลูกค้าเดิม", "renewal", " ma ", "postsales", "post-sales")
+_PRESALES_TEXT_CUES = ("tor", "จัดซื้อ", "จัดจ้าง", "ประกวดราคา", "โครงการใหม่", "เปิดร่าง", "presales", "pre-sales", _TH_PILOT)
+
+
+def _lane_from_domain_fit(domain_fit: list[Any], text: str) -> tuple[str, str]:
+    """Pick the sales lane: explicit text cues win, then the dominant internal-record family."""
+    text_l = f" {text.lower()} "
+    post_cue = any(cue in text_l for cue in _POSTSALES_TEXT_CUES)
+    pre_cue = any(cue in text_l for cue in _PRESALES_TEXT_CUES)
+    if post_cue != pre_cue:
+        return ("postsales", "ขายซ้ำ") if post_cue else ("presales", "โครงการใหม่")
+    ids = [str(x).lower() for x in domain_fit]
+    post_n = sum(1 for i in ids if i.startswith(("post", "cus-")))
+    pre_n = sum(1 for i in ids if i.startswith(("pre-", "opp-")))
+    if post_n != pre_n:
+        return ("postsales", "ขายซ้ำ") if post_n > pre_n else ("presales", "โครงการใหม่")
+    if any(i.startswith("cap-") for i in ids) and not (post_n or pre_n):
+        return "capability", "ต่อโครงการเดิม"
+    return "presales", "โครงการใหม่"
+
+
+def _load_partner_rows(cur) -> list[dict[str, str]]:
+    cur.execute(
+        """
+        SELECT record_id, title, fields
+        FROM internal_records
+        WHERE db_target = 'partners'
+        ORDER BY title ASC NULLS LAST
+        """
+    )
+    rows: list[dict[str, str]] = []
+    for r in cur.fetchall():
+        fields = r.get("fields") or {}
+        rows.append(
+            {
+                "name": r.get("title") or fields.get("name") or r["record_id"],
+                "services": str(fields.get("services") or ""),
+                "role": str(fields.get("role") or ""),
+            }
+        )
+    return rows
+
+
+def _build_opportunity_card(rec: dict[str, Any], sig: dict[str, Any] | None, partners: list[dict[str, str]]) -> dict[str, Any]:
+    raw_id = rec["raw_id"]
+    text = rec.get("text_normalized") or ""
+    title = rec.get("title") or raw_id
+    domain_fit = list(sig["domain_fit"]) if sig and sig.get("domain_fit") else []
+    lane, opp_type = _lane_from_domain_fit(domain_fit, text)
+    pipeline = {
+        "technology": "ข่าว AI",
+        "policy": "ข่าวรัฐ",
+        "news": "ข่าวไซเบอร์",
+        "laws": "กฎหมายเทคโนโลยี",
+    }.get(rec.get("bucket") or "", rec.get("bucket") or "ข่าว")
+    who = "หน่วยงานที่เกี่ยวข้องกับเอกสารนี้"
+    if domain_fit:
+        who = f"อ้างอิง domain fit: {', '.join(str(x) for x in domain_fit[:3])}"
+    urgency = "สูง" if (sig and sig.get("signal_type") in ("regulatory_change", "owner_assigned")) else "กลาง"
+    return {
+        "opportunity_id": f"OPP-{raw_id}",
+        "raw_id": raw_id,
+        "signal_id": sig["signal_id"] if sig else None,
+        "title": title[:180],
+        "pipeline": pipeline,
+        "what_changed": (text[:280] + "…") if len(text) > 280 else text,
+        "who": who,
+        "why_now": f"สัญญาณ {sig['signal_type'] if sig else 'new_signal'} จากขั้นตอน Signal Strategy",
+        "betimes_fit": "จับคู่กับฐาน Presales/Postsales/Capability และพาร์ทเนอร์ในคลัง",
+        "opportunity_type": opp_type,
+        "inference": "ถ้ามีผู้รับผิดชอบและงบชัด ควรเปิดโอกาสก่อนคู่แข่งใน 1–2 ไตรมาส",
+        "open_question": "ขอบเขตงาน งบ และเจ้าภาพยืนยันแล้วหรือยัง",
+        "urgency": urgency,
+        "lane": lane,
+        "partners": partners,
+        "domain_fit": domain_fit,
+        "evidence_ids": list(sig["evidence_ids"]) if sig and sig.get("evidence_ids") else [f"EV-{raw_id}-1"],
+        "source": "pipeline",
+    }
+
+
+def _persist_opportunity(cur, card: dict[str, Any]) -> None:
+    cur.execute(
+        """
+        INSERT INTO opportunities (
+            opportunity_id, raw_id, signal_id, title, pipeline, what_changed, who, why_now,
+            betimes_fit, opportunity_type, inference, open_question, urgency, lane,
+            partners, domain_fit, evidence_ids, source, updated_at
+        )
+        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'pipeline', NOW())
+        ON CONFLICT (opportunity_id) DO UPDATE SET
+            title = EXCLUDED.title,
+            what_changed = EXCLUDED.what_changed,
+            who = EXCLUDED.who,
+            why_now = EXCLUDED.why_now,
+            lane = EXCLUDED.lane,
+            partners = EXCLUDED.partners,
+            domain_fit = EXCLUDED.domain_fit,
+            updated_at = NOW()
+        """,
+        (
+            card["opportunity_id"],
+            card["raw_id"],
+            card["signal_id"],
+            card["title"],
+            card["pipeline"],
+            card["what_changed"],
+            card["who"],
+            card["why_now"],
+            card["betimes_fit"],
+            card["opportunity_type"],
+            card["inference"],
+            card["open_question"],
+            card["urgency"],
+            card["lane"],
+            Jsonb(card["partners"]),
+            Jsonb(card["domain_fit"]),
+            Jsonb(card["evidence_ids"]),
+        ),
+    )
+
+
+def _run_step8_opportunity(raw_id: str) -> None:
+    """Business Discovery: synthesize opportunity cards for Presales / Postsales / Partners."""
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(_SQL_RAW_BY_ID, (raw_id,))
+            rec = cur.fetchone()
+            if not rec:
+                return
+            cur.execute("SELECT * FROM signals WHERE raw_id = %s ORDER BY created_at DESC LIMIT 1", (raw_id,))
+            sig = cur.fetchone()
+            text = rec.get("text_normalized") or ""
+            partners = _partner_matches(text, _load_partner_rows(cur))
+            card = _build_opportunity_card(rec, sig, partners)
+            _persist_opportunity(cur, card)
+            put_json("structured", f"{raw_id}/opportunity.json", card)
+            cur.execute(
+                "UPDATE job_runs SET step = 8, state = 'stored', updated_at = NOW() WHERE raw_id = %s",
+                (raw_id,),
+            )
+        conn.commit()
+    logger.info("Step 8 Opportunity completed for %s lane=%s", raw_id, card["lane"])
+
+
+def _si_class_for(rec: dict[str, Any]) -> tuple[str, str]:
+    text = rec.get("text_normalized") or ""
+    if rec["type"] == "law":
+        return "Law", "emerging"
+    if rec["bucket"] in ("presales", "postsales"):
+        return "Need", "core"
+    if rec["bucket"] == "capability":
+        return "Capability", "core"
+    if _TH_PILOT in text or _TH_PROJECT in text:
+        return "Project", "emerging"
+    return "Policy", "emerging"
 
 
 def _run_step7_ontology_import(raw_id: str, extra: dict[str, Any]) -> None:
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("SELECT * FROM raw_records WHERE raw_id = %s", (raw_id,))
+            cur.execute(_SQL_RAW_BY_ID, (raw_id,))
             rec = cur.fetchone()
             if not rec:
                 return
             cur.execute("SELECT * FROM signals WHERE raw_id = %s", (raw_id,))
             sigs = cur.fetchall()
-
-            text = rec.get("text_normalized") or ""
-            si_class = "Policy"
-            business_type = "emerging"
-            if rec["type"] == "law":
-                si_class = "Law"
-            elif rec["bucket"] in ("presales", "postsales"):
-                si_class = "Need"
-                business_type = "core"
-            elif rec["bucket"] == "capability":
-                si_class = "Capability"
-                business_type = "core"
-            elif "นำร่อง" in text or "โครงการ" in text:
-                si_class = "Project"
-
+            si_class, business_type = _si_class_for(rec)
             imported = [
                 {
                     "record_id": f"IR-{raw_id}",
@@ -446,10 +824,7 @@ def _run_step7_ontology_import(raw_id: str, extra: dict[str, Any]) -> None:
                 for s in sigs
             ]
             deltas = extra.get("deltas") or []
-
-            # 5-rule validation
             rules_ok = bool(rec.get("text_normalized")) and bool(si_class) and bool(business_type)
-            result_id = f"AR-{raw_id}"
             if not rules_ok:
                 cur.execute(
                     """
@@ -479,7 +854,7 @@ def _run_step7_ontology_import(raw_id: str, extra: dict[str, Any]) -> None:
                         signals = EXCLUDED.signals,
                         regulatory_deltas = EXCLUDED.regulatory_deltas
                     """,
-                    (result_id, f"RUN-{raw_id}", raw_id, Jsonb(imported), Jsonb(deltas), Jsonb(sig_json)),
+                    (f"AR-{raw_id}", f"RUN-{raw_id}", raw_id, Jsonb(imported), Jsonb(deltas), Jsonb(sig_json)),
                 )
                 cur.execute(
                     "UPDATE job_runs SET step = 7, state = 'stored', updated_at = NOW() WHERE raw_id = %s",
@@ -487,6 +862,7 @@ def _run_step7_ontology_import(raw_id: str, extra: dict[str, Any]) -> None:
                 )
         conn.commit()
     logger.info("Step 7 Ontology Import completed for %s (class=%s, business=%s)", raw_id, si_class, business_type)
+    _run_step8_opportunity(raw_id)
 
 
 def _dispatch_step(st: str, raw_id: str | None, data: dict[str, Any], r) -> None:
@@ -515,7 +891,7 @@ def _wait_for_stores() -> None:
 
 
 def main() -> None:
-    logger.info("Starting worker-analyze (Step 4-7)...")
+    logger.info("Starting worker-analyze (Step 4-8)...")
     _wait_for_stores()
 
     r = get_redis()
@@ -523,7 +899,7 @@ def main() -> None:
     for st in streams:
         ensure_group(r, st, GROUP_ANALYZE)
     consumer = f"analyze-{uuid.uuid4().hex[:6]}"
-    logger.info("worker-analyze listening on Step 4-7 streams (%s)", consumer)
+    logger.info("worker-analyze listening on Step 4-8 streams (%s)", consumer)
 
     while True:
         try:
