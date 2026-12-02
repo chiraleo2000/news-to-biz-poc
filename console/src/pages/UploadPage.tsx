@@ -148,7 +148,10 @@ export const UploadPage: React.FC<{ actor: AuthUser }> = ({ actor }) => {
   const handleFiles = async (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
     setError(null);
-    await Promise.all(Array.from(fileList).map((file) => uploadSingleFile(file)));
+    // one after another, in the order picked: if the same file is chosen twice, the first one is the original
+    for (const file of Array.from(fileList)) {
+      await uploadSingleFile(file);
+    }
   };
 
   const handleLineWebhook = async (e: React.FormEvent) => {

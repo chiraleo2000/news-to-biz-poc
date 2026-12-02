@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 import time
 from datetime import UTC, datetime, timedelta
@@ -26,6 +27,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 logger = logging.getLogger("n2b.collector")
 
 CATALOG_ENDPOINT_PREFIX = "catalog://"
+LAST_RUN_HASH = "n2b:collect:last"
 _LAST_FIRE: dict[str, datetime] = {}
 
 
@@ -112,7 +114,7 @@ def _gather(row: dict[str, Any], kind: str) -> list:
     endpoint = row.get("endpoint") or ""
     urls = list(row.get("seed_urls") or [])
     if kind == "rss":
-        return collect_rss(endpoint, limit=8, fetch_provider=fetch_provider)
+        return collect_rss(endpoint, limit=get_settings().COLLECTOR_RSS_LIMIT, fetch_provider=fetch_provider)
     if kind == "sitemap":
         return collect_sitemap(endpoint, limit=8, fetch_provider=fetch_provider)
     if kind == "keyword_search":
@@ -213,10 +215,21 @@ def run_once(source_id: str | None = None, force: bool = False) -> list[dict[str
                 counts = _submit(row, items) if items else {"in": 0, "dedup": 0, "out": 0, "fail": 0}
             _LAST_FIRE[row["source_id"]] = now
             results.append({"source_id": row["source_id"], "kind": kind, "counts": counts})
+            _record_run(row["source_id"], {"kind": kind, "counts": counts})
         except Exception:
             logger.exception("Collector failed for %s", row["source_id"])
             results.append({"source_id": row["source_id"], "kind": kind, "error": "failed"})
+            _record_run(row["source_id"], {"kind": kind, "error": "failed"})
     return results
+
+
+def _record_run(source_id: str, outcome: dict[str, Any]) -> None:
+    """Publish the last run of a source (hash ``n2b:collect:last``) so the console and tests can see when a run ended."""
+    try:
+        stamp = {"at": datetime.now(UTC).isoformat(), "run": run_stamp(), **outcome}
+        get_redis().hset(LAST_RUN_HASH, source_id, json.dumps(stamp))
+    except Exception:
+        logger.warning("Could not record collector run for %s", source_id, exc_info=True)
 
 
 def _drain_triggers() -> None:

@@ -111,8 +111,14 @@ def test_step5_ontology_and_buckets():
 
 def test_step8_opportunities_presales_postsales_and_partners():
     with httpx.Client(timeout=30.0) as c:
-        data = _get(c, "/v1/opportunities")
-        lanes = {i.get("lane") for i in data["items"] if i.get("lane")}
+        # Step 8 runs after Step 7 in the analyze worker, so give it time after the seed above.
+        deadline = time.time() + 180
+        while True:
+            data = _get(c, "/v1/opportunities")
+            lanes = {i.get("lane") for i in data["items"] if i.get("lane")}
+            if lanes & {"presales", "postsales"} or time.time() > deadline:
+                break
+            time.sleep(3)
         assert data["live_count"] + data["static_count"] >= 1
         assert lanes & {"presales", "postsales"}, f"no presales/postsales lane found: {lanes}"
         live = [i for i in data["items"] if i.get("opportunity_id")]

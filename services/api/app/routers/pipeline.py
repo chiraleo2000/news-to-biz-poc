@@ -8,14 +8,24 @@ from n2b_shared.contracts import INTERNAL_DBS
 from n2b_shared.db import fetch_count, get_conn, require_row
 from n2b_shared.neo4j_init import get_neo4j_driver
 from n2b_shared.queue import GROUP_TAG, STREAM_TAG, ensure_group, get_redis, xadd_json
+from n2b_shared.reconcile import run_reconcile
 from n2b_shared.retrieval import chunk_search, internal_search
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel
 
-from ..auth import ActorContext, record_audit_event, require_user_or_admin
+from ..auth import ActorContext, get_console_actor, record_audit_event, require_user_or_admin
 
 router = APIRouter(prefix="/v1/pipeline", tags=["pipeline"])
 logger = logging.getLogger(__name__)
+
+
+@router.get("/reconcile")
+def reconcile_stores(
+    _actor: Annotated[ActorContext, Depends(get_console_actor)],
+    settle_seconds: Annotated[int, Query(ge=0, le=3600)] = 20,
+) -> dict[str, Any]:
+    """Compare MinIO, PostgreSQL, Neo4j and the Obsidian vault; any mismatch is listed per check."""
+    return run_reconcile(settle_seconds)
 
 
 class PipelineSettingsUpdate(BaseModel):
@@ -133,10 +143,24 @@ def update_pipeline_settings(
     return require_row(updated, what="pipeline settings")
 
 
+class ReprocessIn(BaseModel):
+    raw_ids: list[str] | None = None  # omit to re-run Step 3 for every record
+
+
 @router.post("/reprocess")
-def reprocess_all_records(actor: Annotated[ActorContext, Depends(require_user_or_admin)]) -> dict[str, Any]:
+def reprocess_all_records(
+    actor: Annotated[ActorContext, Depends(require_user_or_admin)],
+    body: ReprocessIn | None = None,
+) -> dict[str, Any]:
+    only = body.raw_ids if body and body.raw_ids else None
     with get_conn() as conn, conn.cursor() as cur:
-        cur.execute("SELECT raw_id, payload_id, source_id, type, bucket FROM raw_records ORDER BY observed_at ASC")
+        if only:
+            cur.execute(
+                "SELECT raw_id, payload_id, source_id, type, bucket FROM raw_records WHERE raw_id = ANY(%s) ORDER BY observed_at ASC",
+                (only,),
+            )
+        else:
+            cur.execute("SELECT raw_id, payload_id, source_id, type, bucket FROM raw_records ORDER BY observed_at ASC")
         rows = cur.fetchall()
     r = get_redis()
     ensure_group(r, STREAM_TAG, GROUP_TAG)

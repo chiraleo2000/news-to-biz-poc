@@ -4,7 +4,7 @@ import { CatalogPage } from "./CatalogPage";
 import { SourcesPage } from "./SourcesPage";
 import { UploadPage } from "./UploadPage";
 
-type Tab = "connections" | "sources" | "catalog" | "upload";
+export type ConnectorTab = "connections" | "sources" | "catalog" | "upload";
 
 interface ConnectionRow {
   conn_id: string;
@@ -17,8 +17,8 @@ interface ConnectionRow {
   api_key_once?: string | null;
 }
 
-export const ConnectorsPage: React.FC<{ actor: AuthUser }> = ({ actor }) => {
-  const [tab, setTab] = useState<Tab>("connections");
+export const ConnectorsPage: React.FC<{ actor: AuthUser; initialTab?: ConnectorTab }> = ({ actor, initialTab = "connections" }) => {
+  const [tab, setTab] = useState<ConnectorTab>(initialTab);
   const [rows, setRows] = useState<ConnectionRow[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [freshKey, setFreshKey] = useState<string | null>(null);
@@ -57,7 +57,7 @@ export const ConnectorsPage: React.FC<{ actor: AuthUser }> = ({ actor }) => {
     }
   };
 
-  const tabs: Array<{ id: Tab; label: string }> = [
+  const tabs: Array<{ id: ConnectorTab; label: string }> = [
     { id: "connections", label: "การเชื่อมต่อ" },
     { id: "sources", label: "แหล่งที่เปิดใช้" },
     { id: "catalog", label: "ขอเพิ่มแหล่ง" },

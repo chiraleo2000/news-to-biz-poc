@@ -80,6 +80,18 @@ def object_exists(bucket: str, key: str) -> bool:
         return False
 
 
+def count_prefix(bucket: str, prefix: str = "", cap: int = 1000) -> int:
+    """Number of objects under a prefix, stopping at `cap` so a dashboard call stays fast on big buckets."""
+    client = get_s3_client()
+    paginator = client.get_paginator("list_objects_v2")
+    total = 0
+    for page in paginator.paginate(Bucket=bucket, Prefix=prefix, PaginationConfig={"PageSize": 1000}):
+        total += len(page.get("Contents", []))
+        if total >= cap:
+            return cap
+    return total
+
+
 def list_prefix(bucket: str, prefix: str = "") -> list[str]:
     client = get_s3_client()
     paginator = client.get_paginator("list_objects_v2")

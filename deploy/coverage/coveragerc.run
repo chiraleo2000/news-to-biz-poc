@@ -1,0 +1,11 @@
+﻿# Runtime coverage config mounted into each Python service container (docker-compose.coverage.yml).
+[run]
+parallel = True
+data_file = /cov/.coverage
+sigterm = True
+source_pkgs =
+    app
+    n2b_shared
+    n2b_worker
+    n2b_mcp
+    n2b_collector

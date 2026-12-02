@@ -666,7 +666,8 @@ def test_i1_threshold_change_and_reprocess_roundtrip(client, pipeline_done):
     ids = [r["raw_id"] for r in pipeline_done]
     try:
         assert client.put(f"{API}/v1/pipeline/settings", headers=USER, json=strict).status_code == 200
-        assert client.post(f"{API}/v1/pipeline/reprocess", headers=USER).json()["requeued"] > 0
+        # only this test's own documents: re-running every record in a long-lived stack takes far longer than the test needs
+        assert client.post(f"{API}/v1/pipeline/reprocess", headers=USER, json={"raw_ids": ids}).json()["requeued"] > 0
         wait_until(
             lambda: not db_rows("SELECT 1 FROM tagged_records WHERE raw_id = ANY(%s) AND pass", (ids,)),
             240, 3, "everything filtered under a 1.0 threshold",
@@ -674,7 +675,7 @@ def test_i1_threshold_change_and_reprocess_roundtrip(client, pipeline_done):
     finally:
         client.put(f"{API}/v1/pipeline/settings", headers=USER, json=original)
     assert client.put(f"{API}/v1/pipeline/settings", headers=USER, json=original).status_code == 200
-    assert client.post(f"{API}/v1/pipeline/reprocess", headers=USER).json()["requeued"] > 0
+    assert client.post(f"{API}/v1/pipeline/reprocess", headers=USER, json={"raw_ids": ids}).json()["requeued"] > 0
     wait_until(
         lambda: len(db_rows("SELECT 1 FROM tagged_records WHERE raw_id = ANY(%s) AND pass", (ids,))) >= 10,
         180, 3, "domain documents passing again after restoring the threshold",

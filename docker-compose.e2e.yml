@@ -1,0 +1,28 @@
+# Test-only overlay. Use together with the main file:
+#   docker compose -f docker-compose.yml -f docker-compose.e2e.yml --profile test run --rm --build test-backend
+# It adds a mock RSS site (plan 11.1, channel B) and lets the collector fetch it (the SSRF guard otherwise
+# refuses private addresses, which is the correct production behaviour).
+services:
+  mock-rss:
+    profiles: ["test"]
+    image: python:3.11-alpine
+    networks: [n2b]
+    command: ["python", "/srv/server.py"]
+    volumes:
+      - ./tests/mock_rss/server.py:/srv/server.py:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8000/health >/dev/null 2>&1 || exit 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+
+  collector-runner:
+    environment:
+      FETCH_ALLOW_PRIVATE: "true"
+
+  test-backend:
+    environment:
+      MOCK_RSS_URL: http://mock-rss:8000
+    depends_on:
+      mock-rss:
+        condition: service_healthy

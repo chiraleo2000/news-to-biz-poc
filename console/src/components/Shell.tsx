@@ -1,35 +1,37 @@
 import React, { useState } from "react";
-import { Cable, Database, KeyRound, LayoutDashboard, ListTodo, LogOut, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { Cable, Database, KeyRound, LayoutDashboard, ListTodo, LogOut, PanelLeftClose, PanelLeftOpen, Rocket } from "lucide-react";
 import { AuthUser, RoleType } from "../api";
 
-export type NavKey = "home" | "connectors" | "keywords" | "explore" | "jobs";
+export type NavKey = "home" | "guide" | "connectors" | "keywords" | "explore" | "jobs";
 
 const ITEMS: Array<{ key: NavKey; label: string; icon: React.ReactNode }> = [
   { key: "home", label: "หน้าหลัก", icon: <LayoutDashboard className="h-4 w-4" /> },
+  { key: "guide", label: "เริ่มต้นเชื่อมข้อมูล", icon: <Rocket className="h-4 w-4" /> },
   { key: "connectors", label: "การเชื่อมต่อ", icon: <Cable className="h-4 w-4" /> },
   { key: "keywords", label: "คำสำคัญ", icon: <KeyRound className="h-4 w-4" /> },
   { key: "explore", label: "สำรวจข้อมูล", icon: <Database className="h-4 w-4" /> },
   { key: "jobs", label: "สถานะงาน", icon: <ListTodo className="h-4 w-4" /> },
 ];
 
-export function Shell({
-  user,
-  nav,
-  onNav,
-  onRole,
-  onLogout,
-  children,
-}: {
-  user: AuthUser;
-  nav: NavKey;
-  onNav: (key: NavKey) => void;
-  onRole: (role: RoleType) => void;
-  onLogout: () => void;
-  children: React.ReactNode;
-}) {
+const ROLE_BADGE: Record<RoleType, string> = {
+  admin: "bg-blue-100 text-blue-800",
+  user: "bg-emerald-100 text-emerald-800",
+  viewer: "bg-slate-200 text-slate-800",
+};
+
+interface ShellProps {
+  readonly user: AuthUser;
+  readonly nav: NavKey;
+  readonly onNav: (key: NavKey) => void;
+  readonly onRole: (role: RoleType) => void;
+  readonly onLogout: () => void;
+  readonly children: React.ReactNode;
+}
+
+export function Shell({ user, nav, onNav, onRole, onLogout, children }: Readonly<ShellProps>) {
   const [collapsed, setCollapsed] = useState(false);
   const roleBadge =
-    user.role === "admin" ? "bg-blue-100 text-blue-800" : user.role === "user" ? "bg-emerald-100 text-emerald-800" : "bg-slate-200 text-slate-800";
+    ROLE_BADGE[user.role];
 
   return (
     <div className="flex min-h-screen bg-slate-50 text-slate-900">

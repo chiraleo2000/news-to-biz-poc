@@ -701,7 +701,7 @@ def _run_step6_signals(raw_id: str, extra: dict[str, Any]) -> None:
                 ),
             )
             cur.execute(
-                "UPDATE job_runs SET step = 6, state = 'stored', updated_at = NOW() WHERE raw_id = %s AND step < 7",
+                "UPDATE job_runs SET step = 6, state = 'stored', updated_at = NOW() WHERE raw_id = %s AND step < 7 AND state <> 'duplicate'",
                 (raw_id,),
             )
         conn.commit()
@@ -871,7 +871,7 @@ def _run_step8_opportunity(raw_id: str) -> None:
             _persist_opportunity(cur, card)
             put_json("structured", f"{raw_id}/opportunity.json", card)
             cur.execute(
-                "UPDATE job_runs SET step = 8, state = 'stored', updated_at = NOW() WHERE raw_id = %s",
+                "UPDATE job_runs SET step = 8, state = 'stored', updated_at = NOW() WHERE raw_id = %s AND state <> 'duplicate'",
                 (raw_id,),
             )
         conn.commit()
@@ -956,7 +956,7 @@ def _run_step7_ontology_import(raw_id: str, extra: dict[str, Any]) -> None:
                     (f"AR-{raw_id}", f"RUN-{raw_id}", raw_id, Jsonb(imported), Jsonb(deltas), Jsonb(sig_json)),
                 )
                 cur.execute(
-                    "UPDATE job_runs SET step = 7, state = 'stored', updated_at = NOW() WHERE raw_id = %s",
+                    "UPDATE job_runs SET step = 7, state = 'stored', updated_at = NOW() WHERE raw_id = %s AND state <> 'duplicate'",
                     (raw_id,),
                 )
         conn.commit()

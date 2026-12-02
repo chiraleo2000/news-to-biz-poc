@@ -73,6 +73,7 @@ class Settings(BaseSettings):
     SIBLING_MCP_POLICE_URL: str = ""
     SIBLING_MCP_TECHLAW_URL: str = ""
     SIBLING_IMPORT_POST_LIMIT: int = 8
+    COLLECTOR_RSS_LIMIT: int = 20  # items taken from one RSS feed per collector run (plan 11.1: first run = 20)
     SIBLING_IMPORT_PDF_LIMIT: int = 3
 
 

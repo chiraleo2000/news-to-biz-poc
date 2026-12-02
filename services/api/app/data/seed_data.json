@@ -1,0 +1,545 @@
+{
+  "internal_records": [
+    {
+      "record_id": "LAW-PDPA-2019",
+      "db_target": "laws",
+      "file_id": "F-LAW-001",
+      "title": "พ.ร.บ.คุ้มครองข้อมูลส่วนบุคคล พ.ศ. 2562 (PDPA)",
+      "owner": "admin01",
+      "s3_key": "internal/laws/pdpa-2019.json",
+      "fields": {
+        "law_id": "LAW-PDPA-2019",
+        "title": "พ.ร.บ.คุ้มครองข้อมูลส่วนบุคคล พ.ศ. 2562",
+        "year": 2019,
+        "status": "in_force",
+        "sections": [
+          {
+            "section_no": "37",
+            "heading": "หน้าที่ผู้ควบคุมข้อมูลส่วนบุคคล",
+            "text": "ผู้ควบคุมข้อมูลส่วนบุคคลต้องจัดให้มีมาตรการรักษาความมั่นคงปลอดภัยที่เหมาะสม เพื่อป้องกันการสูญหาย เข้าถึง ใช้ เปลี่ยนแปลง แก้ไข หรือเปิดเผยข้อมูลส่วนบุคคลโดยปราศจากอำนาจ",
+            "effective_date": "2022-06-01"
+          }
+        ]
+      }
+    },
+    {
+      "record_id": "STD-ISO27001",
+      "db_target": "standards",
+      "file_id": "F-STD-001",
+      "title": "ISO/IEC 27001:2022 ISMS Requirements",
+      "owner": "admin01",
+      "s3_key": "internal/standards/iso27001.json",
+      "fields": {
+        "standard_id": "STD-ISO27001",
+        "body": "ISO/IEC",
+        "version": "2022",
+        "controls": [
+          {
+            "control_id": "A.5.1",
+            "text": "นโยบายความมั่นคงปลอดภัยสารสนเทศ",
+            "level": "org"
+          }
+        ],
+        "applies_to": [
+          "cyber",
+          "cloud",
+          "ai"
+        ]
+      }
+    },
+    {
+      "record_id": "PRE-0091",
+      "db_target": "presales",
+      "file_id": "F-0091",
+      "title": "TOR ระบบเฝ้าระวัง Deepfake และ SOC (ดศ.)",
+      "s3_key": "internal/presales/F-0091.json",
+      "fields": {
+        "opp_id": "OPP-2570-014",
+        "agency_id": "ORG-DE",
+        "title": "ระบบเฝ้าระวัง Deepfake",
+        "stage": "pre-TOR",
+        "budget": 12000000,
+        "fiscal_year": 2027,
+        "requirements": [
+          "SOC",
+          "AI detect",
+          "Deepfake",
+          "สกมช."
+        ]
+      }
+    },
+    {
+      "record_id": "POST-0014",
+      "db_target": "postsales",
+      "file_id": "F-POST-014",
+      "title": "สัญญาดูแลระบบ SOC & SIEM (ดศ. / ORG-DE)",
+      "s3_key": "internal/postsales/CUS-014.json",
+      "fields": {
+        "customer_id": "CUS-014",
+        "agency_id": "ORG-DE",
+        "system_id": "SYS-SOC-02",
+        "tech_stack": [
+          "SIEM",
+          "EDR",
+          "AI Gateway"
+        ],
+        "sla": "24x7 / 4h",
+        "ma_end_date": "2027-06-30"
+      }
+    },
+    {
+      "record_id": "PTN-007",
+      "db_target": "partners",
+      "file_id": "F-PTN-007",
+      "title": "ABC Cyber Co. (SOC / DFIR Consortium Partner)",
+      "s3_key": "internal/partners/PTN-007.json",
+      "fields": {
+        "partner_id": "PTN-007",
+        "name": "ABC Cyber Co.",
+        "domain": "cyber",
+        "capabilities": [
+          "SOC",
+          "DFIR",
+          "Deepfake Forensics"
+        ],
+        "certifications": [
+          "ISO 27001"
+        ],
+        "consortium_fit": 0.85
+      }
+    },
+    {
+      "record_id": "CAP-BETIMES-AI-GW",
+      "db_target": "capability",
+      "file_id": "F-CAP-001",
+      "title": "Betimes AI Gateway & Assessment Evidence Kit",
+      "s3_key": "internal/capability/CAP-001.json",
+      "fields": {
+        "capability_id": "CAP-BETIMES-AI-GW",
+        "name": "Betimes AI Gateway & Evidence Pack",
+        "domain": "ai-governance",
+        "keywords": [
+          "AI Gateway",
+          "ชุดหลักฐาน",
+          "Deepfake",
+          "ประเมินระบบ AI"
+        ]
+      }
+    },
+    {
+      "record_id": "AGY-ORG-NCSA",
+      "db_target": "agency",
+      "file_id": "F-AGY-001",
+      "title": "สำนักงานคณะกรรมการการรักษาความมั่นคงปลอดภัยไซเบอร์แห่งชาติ (สกมช.)",
+      "s3_key": "internal/agency/ORG-NCSA.json",
+      "fields": {
+        "agency_id": "ORG-NCSA",
+        "name": "สกมช. (NCSA)",
+        "aliases": [
+          "NCSA",
+          "สกมช.",
+          "สำนักงานคณะกรรมการการรักษาความมั่นคงปลอดภัยไซเบอร์แห่งชาติ"
+        ],
+        "mandate": "กำกับดูแลความมั่นคงไซเบอร์และภัยคุกคาม Deepfake ระดับชาติ"
+      }
+    },
+    {
+      "record_id": "DOM-GOV-AI-CYBER",
+      "db_target": "domain",
+      "file_id": "F-DOM-001",
+      "title": "โดเมน AI ภาครัฐและความมั่นคงปลอดภัยไซเบอร์",
+      "s3_key": "internal/domain/DOM-001.json",
+      "fields": {
+        "domain_id": "DOM-GOV-AI-CYBER",
+        "name": "ระบบราชการ เครือข่าย และความปลอดภัยไซเบอร์",
+        "focus_topics": [
+          "e-Government",
+          "Network",
+          "Cybersecurity",
+          "PDPA",
+          "Deepfake"
+        ],
+        "profile": "ผลงานติดตั้งระบบให้หน่วยงานรัฐและมูลนิธิ พร้อมบริการเครือข่ายและความปลอดภัย"
+      }
+    },
+    {
+      "record_id": "PRE-NET-MOE",
+      "db_target": "presales",
+      "file_id": "F-PRE-NET",
+      "title": "ข้อเสนอติดตั้งเครือข่ายและความปลอดภัยให้กลุ่มสถานศึกษา",
+      "s3_key": "internal/presales/PRE-NET-MOE.json",
+      "fields": {
+        "agency": "กระทรวงศึกษาธิการ / สถานศึกษา",
+        "stage": "ก่อนเสนอราคา",
+        "need": "เครือข่ายเสถียรและเฝ้าระวังภัยไซเบอร์สำหรับระบบเรียนออนไลน์",
+        "services": [
+          "ติดตั้งเครือข่าย",
+          "ไฟร์วอลล์",
+          "ดูแลหลังส่งมอบ"
+        ]
+      }
+    },
+    {
+      "record_id": "POST-MA-FOUNDATION",
+      "db_target": "postsales",
+      "file_id": "F-POST-MA",
+      "title": "สัญญาดูแลระบบให้มูลนิธิและหน่วยงานที่ติดตั้งแล้ว",
+      "s3_key": "internal/postsales/POST-MA.json",
+      "fields": {
+        "customer": "มูลนิธิและหน่วยงานรัฐที่ใช้งานอยู่",
+        "covers": [
+          "เครือข่าย",
+          "ความปลอดภัยไซเบอร์",
+          "ระบบงานที่พัฒนาให้"
+        ],
+        "renewal": "ใกล้ครบรอบดูแลรายปี"
+      }
+    },
+    {
+      "record_id": "CAP-EGOV-NET",
+      "db_target": "capability",
+      "file_id": "F-CAP-NET",
+      "title": "ติดตั้งระบบราชการ เครือข่าย และความปลอดภัย",
+      "s3_key": "internal/capability/CAP-EGOV-NET.json",
+      "fields": {
+        "name": "e-Government, Network และ Cybersecurity",
+        "delivered": [
+          "ระบบงานให้หน่วยงานรัฐและมูลนิธิ",
+          "ติดตั้งและดูแลเครือข่าย",
+          "ประเมินและป้องกันภัยไซเบอร์"
+        ]
+      }
+    },
+    {
+      "record_id": "AGY-ORG-DE",
+      "db_target": "agency",
+      "file_id": "F-AGY-DE",
+      "title": "กระทรวงดิจิทัลเพื่อเศรษฐกิจและสังคม",
+      "s3_key": "internal/agency/ORG-DE.json",
+      "fields": {
+        "agency_id": "ORG-DE",
+        "name": "กระทรวงดิจิทัลเพื่อเศรษฐกิจและสังคม",
+        "mandate": "นโยบายดิจิทัล คลาวด์ภาครัฐ และความปลอดภัยข้อมูล"
+      }
+    }
+  ],
+  "keywords": [
+    {
+      "keyword_id": "KW-001",
+      "term": "Cybercrime",
+      "bucket": "news",
+      "weight": 1.2,
+      "synonyms": [
+        {
+          "synonym_id": "SYN-001",
+          "term": "อาชญากรรมไซเบอร์",
+          "lang": "th"
+        }
+      ]
+    },
+    {
+      "keyword_id": "KW-002",
+      "term": "Scammer",
+      "bucket": "news",
+      "weight": 1.1,
+      "synonyms": [
+        {
+          "synonym_id": "SYN-002",
+          "term": "มิจฉาชีพออนไลน์",
+          "lang": "th"
+        }
+      ]
+    },
+    {
+      "keyword_id": "KW-003",
+      "term": "พนันออนไลน์",
+      "bucket": "news",
+      "weight": 1.0,
+      "synonyms": [
+        {
+          "synonym_id": "SYN-003",
+          "term": "online gambling",
+          "lang": "en"
+        }
+      ]
+    },
+    {
+      "keyword_id": "KW-004",
+      "term": "Deepfake",
+      "bucket": "policy",
+      "weight": 1.4,
+      "synonyms": [
+        {
+          "synonym_id": "SYN-004",
+          "term": "ปลอมภาพ",
+          "lang": "th"
+        },
+        {
+          "synonym_id": "SYN-005",
+          "term": "AI ปลอม",
+          "lang": "th"
+        }
+      ]
+    },
+    {
+      "keyword_id": "KW-005",
+      "term": "AI Governance",
+      "bucket": "policy",
+      "weight": 1.3,
+      "synonyms": [
+        {
+          "synonym_id": "SYN-006",
+          "term": "ธรรมาภิบาล AI",
+          "lang": "th"
+        }
+      ]
+    },
+    {
+      "keyword_id": "KW-006",
+      "term": "PDPA",
+      "bucket": "laws",
+      "weight": 1.2,
+      "synonyms": [
+        {
+          "synonym_id": "SYN-007",
+          "term": "พ.ร.บ.คุ้มครองข้อมูลส่วนบุคคล",
+          "lang": "th"
+        }
+      ]
+    },
+    {
+      "keyword_id": "KW-007",
+      "term": "สกมช.",
+      "bucket": "agency",
+      "weight": 1.3,
+      "synonyms": [
+        {
+          "synonym_id": "SYN-008",
+          "term": "NCSA",
+          "lang": "en"
+        }
+      ]
+    },
+    {
+      "keyword_id": "KW-008",
+      "term": "ทบทวนระบบ AI",
+      "bucket": "policy",
+      "weight": 1.2,
+      "synonyms": [
+        {
+          "synonym_id": "SYN-009",
+          "term": "AI Gateway",
+          "lang": "en"
+        },
+        {
+          "synonym_id": "SYN-010",
+          "term": "ชุดหลักฐาน",
+          "lang": "th"
+        }
+      ]
+    }
+  ],
+  "ontology": {
+    "version_id": "v2.1-si-1.0",
+    "name": "Unified Base v2.1 + SI 3-Layer Ontology v1.0",
+    "base_classes": [
+      {
+        "name": "Entity",
+        "desc": "กฎหมาย มาตรา หน่วยงาน ระบบ"
+      },
+      {
+        "name": "Actor",
+        "desc": "ดศ. สกมช. ผู้ให้บริการ หน่วยงาน"
+      },
+      {
+        "name": "Context",
+        "desc": "วันบังคับใช้ งบประมาณ เหตุการณ์"
+      },
+      {
+        "name": "Property",
+        "desc": "วงเงิน ระยะเวลา ระดับความเสี่ยง"
+      },
+      {
+        "name": "Connection",
+        "desc": "แก้ไข บังคับใช้กับ รับผิดชอบ"
+      }
+    ],
+    "domain_classes": [
+      {
+        "layer": "1. Market & Regulation",
+        "classes": [
+          "Law",
+          "Section",
+          "Standard",
+          "Threat",
+          "Policy"
+        ]
+      },
+      {
+        "layer": "2. Client & Demand",
+        "classes": [
+          "Agency",
+          "Process",
+          "PainPoint",
+          "Need",
+          "Project",
+          "BudgetCycle"
+        ]
+      },
+      {
+        "layer": "3. Betimes Company",
+        "classes": [
+          "BusinessLine",
+          "Solution",
+          "Capability",
+          "Partner",
+          "DeliveredSystem"
+        ]
+      }
+    ],
+    "relations": [
+      "REQUIRES",
+      "PERFORMS",
+      "REPORTS",
+      "MAY_ADDRESS",
+      "AMENDS",
+      "RESPONSIBLE_FOR",
+      "CITES"
+    ],
+    "json_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "version": "v2.1-si-1.0"
+    }
+  },
+  "pipeline_thresholds": {
+    "relevance_threshold": 0.35,
+    "similarity_threshold_pct": 65.0,
+    "auto_qa_sample_rate": 0.25
+  },
+  "connection_defaults": {
+    "provider": "internal",
+    "endpoint": "",
+    "seed_urls": [],
+    "secret_ref": null,
+    "api_key": null,
+    "scopes": [
+      "ingest:write"
+    ],
+    "daily_quota": 1000,
+    "status": "active"
+  },
+  "connections": [
+    {
+      "conn_id": "CONN-UPLOAD-01",
+      "name": "ส่งเอกสารจากเครื่อง",
+      "type": "upload",
+      "secret_ref": "internal://upload",
+      "daily_quota": 5000
+    },
+    {
+      "conn_id": "CONN-AGENT-01",
+      "name": "ช่องทางผู้ช่วยอัตโนมัติ",
+      "type": "agent",
+      "endpoint": "http://api:8000/v1/ingest",
+      "secret_ref": "internal://agent",
+      "api_key": "agent"
+    },
+    {
+      "conn_id": "CONN-MCP-01",
+      "name": "ช่องทางเครื่องมือเชื่อมต่อ",
+      "type": "mcp",
+      "endpoint": "http://mcp-ingest:8101/mcp",
+      "secret_ref": "internal://mcp",
+      "api_key": "mcp"
+    },
+    {
+      "conn_id": "CONN-WEBHOOK-01",
+      "name": "รับผลจาก TinyFish Monitor (webhook)",
+      "type": "webhook",
+      "provider": "tinyfish",
+      "endpoint": "POST /v1/webhooks/tinyfish",
+      "secret_ref": "internal://webhook",
+      "api_key": "webhook"
+    },
+    {
+      "conn_id": "CONN-RSS-01",
+      "name": "ตัวดึง RSS คงที่",
+      "type": "collector",
+      "provider": "rss",
+      "endpoint": "https://hnrss.org/frontpage",
+      "secret_ref": "internal://rss",
+      "daily_quota": 2000
+    },
+    {
+      "conn_id": "CONN-SEARCH-01",
+      "name": "ค้นเว็บโอเพนซอร์ส",
+      "type": "searxng",
+      "provider": "keyword_search",
+      "endpoint": "http://searxng:8080",
+      "secret_ref": "internal://searxng",
+      "daily_quota": 500
+    }
+  ],
+  "source_defaults": {
+    "provider": "internal",
+    "schedule_cron": null
+  },
+  "sources": [
+    {
+      "source_id": "SRC-UPLOAD-01",
+      "conn_id": "CONN-UPLOAD-01",
+      "name": "เอกสารที่ผู้ใช้ส่งเอง",
+      "type": "report",
+      "bucket": "technology"
+    },
+    {
+      "source_id": "SRC-RSS-01",
+      "conn_id": "CONN-RSS-01",
+      "name": "Hacker News RSS",
+      "type": "news",
+      "bucket": "technology",
+      "provider": "rss",
+      "schedule_cron": "*/30 * * * *"
+    },
+    {
+      "source_id": "SRC-SEARCH-01",
+      "conn_id": "CONN-SEARCH-01",
+      "name": "ค้นจากคำสำคัญ",
+      "type": "news",
+      "bucket": "technology",
+      "provider": "keyword_search",
+      "schedule_cron": "15 */6 * * *"
+    },
+    {
+      "source_id": "SRC-WEB-01",
+      "conn_id": "CONN-WEBHOOK-01",
+      "name": "ข่าวจากเว็บ (TinyFish / โอเพนซอร์ส)",
+      "type": "news",
+      "bucket": "news",
+      "provider": "tinyfish"
+    }
+  ],
+  "demo_sources": [
+    {
+      "source_id": "SRC-NEWS-03",
+      "conn_id": "CONN-AGENT-01",
+      "name": "ข่าวตัวอย่างสำหรับ agent",
+      "type": "news",
+      "bucket": "news"
+    },
+    {
+      "source_id": "SRC-GOV-AI",
+      "conn_id": "CONN-AGENT-01",
+      "name": "ชุดตัวอย่างนโยบาย AI",
+      "type": "agency",
+      "bucket": "policy"
+    },
+    {
+      "source_id": "SRC-LAW-01",
+      "conn_id": "CONN-AGENT-01",
+      "name": "ชุดตัวอย่างกฎหมาย",
+      "type": "law",
+      "bucket": "laws"
+    }
+  ]
+}

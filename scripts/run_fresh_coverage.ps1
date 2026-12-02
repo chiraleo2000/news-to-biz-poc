@@ -13,7 +13,8 @@ param(
 )
 $ErrorActionPreference = 'Continue'
 Set-Location (Split-Path $PSScriptRoot -Parent)
-$dc = @('compose', '-f', 'docker-compose.yml', '-f', 'docker-compose.coverage.yml')
+# e2e overlay = mock RSS site + collector may reach it (plan 11.1 channel B); coverage overlay = instrumented services
+$dc = @('compose', '-f', 'docker-compose.yml', '-f', 'docker-compose.coverage.yml', '-f', 'docker-compose.e2e.yml')
 $ev = 'docs/test-evidence'
 New-Item -ItemType Directory -Force "$ev/coverage" | Out-Null
 
@@ -43,7 +44,7 @@ Write-Host '== 5/5 flush coverage + report'
 New-Item -ItemType Directory -Force docs/test-evidence/coverage | Out-Null
 docker @dc stop -t 25 api mcp-ingest worker-ingest worker-tag worker-analyze collector-runner
 $repo = (Get-Location).Path
-docker run --rm -v "${repo}:/src" -w /src python:3.11-slim sh -c @'
+$reportSh = @'
 pip install -q "coverage>=7.6" >/dev/null 2>&1
 rm -f /tmp/.coverage*
 coverage combine --rcfile=deploy/coverage/coveragerc.report --data-file=/tmp/.coverage --keep coverage-data
@@ -52,6 +53,8 @@ coverage json   --rcfile=deploy/coverage/coveragerc.report --data-file=/tmp/.cov
 coverage html   --rcfile=deploy/coverage/coveragerc.report --data-file=/tmp/.coverage -d docs/test-evidence/coverage/html
 tail -n 45 docs/test-evidence/coverage/coverage.txt
 '@
+# here-strings carry CRLF on Windows; sh chokes on it ("Bad fd number"), so strip CR first
+docker run --rm -v "${repo}:/src" -w /src python:3.11-slim sh -c ($reportSh -replace "`r", '')
 if (-not $KeepStack) { docker @dc up -d }  # bring services back (without coverage data collection concerns)
 Write-Host "pytest exit=$pyExit  playwright exit=$e2eExit"
 exit ([int]($pyExit -ne 0 -or $e2eExit -ne 0))

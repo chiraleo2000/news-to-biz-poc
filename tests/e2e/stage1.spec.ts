@@ -16,7 +16,7 @@ test("Admin console: pipeline, connectors, upload, knowledge, jobs", async ({ pa
   await page.getByTestId("demo-login-admin").click();
   await expect(page.getByTestId("system-ready")).toContainText("พร้อม");
   await expect(page.getByTestId("pipeline-gov")).toBeVisible();
-  await expect(page.getByTestId("dataflow-strip")).toContainText("โอกาสที่ทำได้");
+  await expect(page.getByTestId("dataflow-strip")).toContainText("นำเข้า Ontology");
   await page.screenshot({ path: path.join(SCREENSHOT_DIR, "01-home.png"), fullPage: true });
 
   await page.getByTestId("nav-connectors").click();

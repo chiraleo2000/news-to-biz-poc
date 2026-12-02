@@ -18,7 +18,7 @@ test("Admin workflow: request a source, add knowledge, review graph tab", async 
 
   await page.getByTestId("demo-login-user").click();
   await expect(page.getByTestId("current-user-role")).toContainText("user");
-  await expect(page.getByTestId("dataflow-strip")).toContainText("โอกาสที่ทำได้");
+  await expect(page.getByTestId("dataflow-strip")).toContainText("นำเข้า Ontology");
   await page.screenshot({ path: path.join(SCREENSHOT_DIR, "02-home.png"), fullPage: true });
 
   await page.getByTestId("nav-connectors").click();

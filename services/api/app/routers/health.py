@@ -10,7 +10,7 @@ from n2b_shared.contracts import LOGICAL_BUCKETS
 from n2b_shared.db import fetch_count, get_conn
 from n2b_shared.neo4j_init import check_neo4j_health
 from n2b_shared.queue import get_redis
-from n2b_shared.storage import REQUIRED_BUCKETS, get_s3_client, list_prefix
+from n2b_shared.storage import REQUIRED_BUCKETS, count_prefix, get_s3_client
 
 from ..auth import ActorContext, require_user_or_admin
 from .ingest import EnqueueRequest, enqueue_document_payload
@@ -102,6 +102,15 @@ def dashboard_summary() -> dict[str, Any]:
         )
         channel_counts = {row["channel"]: row["cnt"] for row in cur.fetchall()}
 
+        cur.execute(
+            """
+            SELECT COALESCE(provenance->>'provider', 'unknown') AS provider, COUNT(*) AS cnt
+            FROM payloads
+            GROUP BY 1
+            """
+        )
+        provider_counts = {row["provider"]: row["cnt"] for row in cur.fetchall()}
+
         cur.execute("SELECT COUNT(*) AS cnt FROM payloads")
         step1 = fetch_count(cur)
         cur.execute("SELECT COUNT(*) AS cnt FROM raw_records")
@@ -110,9 +119,11 @@ def dashboard_summary() -> dict[str, Any]:
         step3 = fetch_count(cur)
         cur.execute("SELECT COUNT(*) AS cnt FROM graph_outbox WHERE projected_at IS NOT NULL")
         step4 = fetch_count(cur)
+        cur.execute("SELECT COUNT(*) AS cnt FROM analysis_results WHERE status = 'law_diffed'")
+        step5 = fetch_count(cur)
         cur.execute("SELECT COUNT(*) AS cnt FROM signals")
         step6 = fetch_count(cur)
-        cur.execute("SELECT COUNT(*) AS cnt FROM analysis_results")
+        cur.execute("SELECT COUNT(*) AS cnt FROM analysis_results WHERE status = 'imported'")
         step7 = fetch_count(cur)
 
     bucket_counts = {b: raw_bucket_counts.get(b, 0) for b in LOGICAL_BUCKETS}
@@ -121,7 +132,7 @@ def dashboard_summary() -> dict[str, Any]:
     if services["minio"]:
         for b in REQUIRED_BUCKETS:
             try:
-                minio_counts[b] = len(list_prefix(b))
+                minio_counts[b] = count_prefix(b)  # capped at 1000: a full listing took ~8s on a busy stack
             except Exception:
                 minio_counts[b] = 0
 
@@ -140,12 +151,13 @@ def dashboard_summary() -> dict[str, Any]:
         "minio_counts": minio_counts,
         "recent_jobs": recent_jobs,
         "channel_counts": channel_counts,
+        "provider_counts": provider_counts,
         "steps": {
             "1": step1,
             "2": step2,
             "3": step3,
             "4": step4,
-            "5": step3,
+            "5": step5,
             "6": step6,
             "7": step7,
         },

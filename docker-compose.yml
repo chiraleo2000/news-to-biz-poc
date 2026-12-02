@@ -135,7 +135,17 @@ services:
       <<: [*sibling-env, *llm-env]
     extra_hosts:
       - "host.docker.internal:host-gateway"
-    volumes: *sibling-volumes
+    volumes:
+      # Same sibling archives as the other services, plus the Obsidian vault (read-only) so /v1/pipeline/reconcile
+      # can prove that every note in PostgreSQL really exists as a .md file.
+      - ${SIBLING_AI_DATA:-../ai-news/data}:/siblings/ai/data:ro
+      - ${SIBLING_AI_DOCUMENT:-../ai-news/Document}:/siblings/ai/Document:ro
+      - ${SIBLING_GOV_DATA:-../gov-news-thailand/data}:/siblings/gov/data:ro
+      - ${SIBLING_GOV_DOCUMENT:-../gov-news-thailand/Document}:/siblings/gov/Document:ro
+      - ${SIBLING_POLICE_DATA:-../police-news-intel-kit/github-pages/data}:/siblings/police/data:ro
+      - ${SIBLING_TECHLAW_DATA:-../tech-law-thailand/data}:/siblings/tech-law/data:ro
+      - ${SIBLING_TECHLAW_DOCUMENTS:-../tech-law-thailand/Documents}:/siblings/tech-law/Documents:ro
+      - ./vault:/vault:ro
     ports:
       - "127.0.0.1:${N2B_API_PORT:-8000}:8000"
     depends_on:
@@ -393,7 +403,7 @@ services:
     environment:
       SONAR_ES_BOOTSTRAP_CHECKS_DISABLE: "true"
     ports:
-      - "127.0.0.1:19000:9000"
+      - "127.0.0.1:19090:9000"  # 19000 is MinIO
     volumes:
       - sonardata:/opt/sonarqube/data
     healthcheck:

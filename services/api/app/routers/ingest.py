@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -294,6 +295,96 @@ def ingest_line_webhook(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+WEBHOOK_PROVIDERS = ("tinyfish", "crawl4ai", "searxng", "generic")
+
+
+class ProviderWebhookIn(BaseModel):
+    """Result pushed by an external provider (e.g. a TinyFish Monitor) into channel D."""
+
+    source_id: str = "SRC-WEB-01"
+    type: DocType = "news"
+    bucket: BucketType | None = None
+    url: str | None = None
+    title: str | None = None
+    text: str | None = None
+    markdown: str | None = None
+    content: str | None = None
+    result: dict[str, Any] | list[Any] | str | None = None
+    run_id: str | None = None
+    published_at: date | None = None
+    idempotency_key: str | None = None
+
+
+def _webhook_text(body: ProviderWebhookIn) -> str:
+    for candidate in (body.text, body.markdown, body.content):
+        if candidate and candidate.strip():
+            return candidate
+    if isinstance(body.result, str) and body.result.strip():
+        return body.result
+    if body.result:
+        return json.dumps(body.result, ensure_ascii=False, indent=2)
+    return ""
+
+
+@router.post(
+    "/webhooks/{provider}",
+    response_model=IngestAckOut,
+    status_code=status.HTTP_202_ACCEPTED,
+    responses={
+        400: {"description": "Source is not active"},
+        404: {"description": "Unknown provider or source not found"},
+        413: {"description": "Text exceeds limit"},
+        422: {"description": "Webhook carried no text"},
+    },
+)
+def ingest_provider_webhook(
+    provider: str,
+    body: ProviderWebhookIn,
+    actor: Annotated[ActorContext, Depends(verify_ingest_caller)],
+) -> dict[str, Any]:
+    """Channel D: accept a result pushed by TinyFish Monitor / Crawl4AI / SearXNG jobs (Bearer = connection key)."""
+    provider = provider.lower()
+    if provider not in WEBHOOK_PROVIDERS:
+        raise HTTPException(status_code=404, detail=f"Unknown webhook provider '{provider}'")
+    text = _webhook_text(body)
+    if not text.strip():
+        raise HTTPException(status_code=422, detail="Webhook carried no text (send text, markdown, content or result)")
+    s = get_settings()
+    if len(text.encode("utf-8")) > s.MAX_DOC_TEXT_KB * 1024:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"Text exceeds {s.MAX_DOC_TEXT_KB} KB limit",
+        )
+    req = EnqueueRequest(
+        source_id=body.source_id,
+        doc_type=body.type,
+        bucket=body.bucket,
+        url=body.url,
+        origin_key=None,
+        title=body.title,
+        published_at=body.published_at,
+        event_date=None,
+        effective_date=None,
+        date_precision="unknown",
+        content_type="text/markdown",
+        text=text,
+        idempotency_key=body.idempotency_key or (f"{provider}:{body.run_id}" if body.run_id else None),
+        is_counter_evidence=False,
+        channel="webhook",
+        actor=actor.actor,
+        role=actor.role,
+        provider=provider,
+        run_id=body.run_id,
+    )
+    with get_conn() as conn:
+        try:
+            return enqueue_document_payload(conn, req)
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @router.post(
     "/ingest/urls",
     status_code=status.HTTP_202_ACCEPTED,
@@ -421,6 +512,19 @@ def request_upload(
                     (body.source_id, body.sha256),
                 )
                 existing = cur.fetchone()
+                if not existing:
+                    # raw_records.content_hash is the hash of normalized text, so also match the
+                    # sha256 of the file bytes the earlier upload declared (kept on payloads).
+                    cur.execute(
+                        """
+                        SELECT r.raw_id FROM payloads p
+                        JOIN raw_records r ON r.payload_id = p.payload_id
+                        WHERE p.source_id = %s AND p.content_hash = %s AND p.status = 'stored'
+                        LIMIT 1
+                        """,
+                        (body.source_id, body.sha256),
+                    )
+                    existing = cur.fetchone()
                 if existing:
                     return {
                         "payload_id": "P-DUP",

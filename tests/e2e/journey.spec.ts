@@ -64,7 +64,7 @@ test("Full user journey on fresh news data", async ({ page, request }) => {
 
   await test.step("home dashboard shows the dataflow and system state", async () => {
     await expect(page.getByTestId("system-ready")).toContainText("พร้อม");
-    await expect(page.getByTestId("dataflow-strip")).toContainText("โอกาสที่ทำได้");
+    await expect(page.getByTestId("dataflow-strip")).toContainText("นำเข้า Ontology");
     await expect(page.getByTestId("channel-counts")).toBeVisible();
     await shot(page, "home-before");
   });
@@ -161,8 +161,15 @@ test("Full user journey on fresh news data", async ({ page, request }) => {
 
   // ------------------------------------------------------------------ 5. connectors
   await test.step("connectors: test, activate, rotate key, run collector, source tickets", async () => {
+    // rotate a throwaway connection: rotating the seeded CONN-AGENT-01 would invalidate the documented dev key for every later run
+    const spare = `CONN-UI-${TAG}`;
+    const made = await request.post(`${API}/v1/connections`, {
+      headers: { "X-N2B-Actor": "journey-admin", "X-N2B-Role": "admin" },
+      data: { conn_id: spare, name: `ui journey ${TAG}`, type: "agent", provider: "internal" },
+    });
+    expect(made.status()).toBe(201);
     await page.getByTestId("nav-connectors").click();
-    const row = page.getByTestId("conn-CONN-AGENT-01");
+    const row = page.getByTestId(`conn-${spare}`);
     await expect(row).toBeVisible();
     await row.getByRole("button", { name: "ทดสอบ" }).click();
     await row.getByRole("button", { name: "เปิดใช้" }).click();

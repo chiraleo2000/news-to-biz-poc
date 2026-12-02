@@ -3,7 +3,8 @@ import { AuthUser, RoleType, clearSession, getStoredSession, storeSession } from
 import { NavKey, Shell } from "./components/Shell";
 import { LoginPage } from "./pages/LoginPage";
 import { DashboardPage } from "./pages/DashboardPage";
-import { ConnectorsPage } from "./pages/ConnectorsPage";
+import { ConnectorsPage, ConnectorTab } from "./pages/ConnectorsPage";
+import { GuidePage } from "./pages/GuidePage";
 import { RegistryPage } from "./pages/RegistryPage";
 import { ExplorePage } from "./pages/ExplorePage";
 import { JobsPage } from "./pages/JobsPage";
@@ -11,6 +12,7 @@ import { JobsPage } from "./pages/JobsPage";
 export default function App() {
   const [user, setUser] = useState<AuthUser | null>(() => getStoredSession()?.user ?? null);
   const [nav, setNav] = useState<NavKey>("home");
+  const [connectorTab, setConnectorTab] = useState<ConnectorTab>("connections");
 
   useEffect(() => {
     const sess = getStoredSession();
@@ -56,8 +58,18 @@ export default function App() {
         setNav("home");
       }}
     >
-      {nav === "home" && <DashboardPage actor={user} />}
-      {nav === "connectors" && <ConnectorsPage actor={user} />}
+      {nav === "home" && <DashboardPage actor={user} onNav={setNav} />}
+      {nav === "guide" && (
+        <GuidePage
+          actor={user}
+          onOpenConnectors={(tab) => {
+            setConnectorTab(tab);
+            setNav("connectors");
+          }}
+          onOpenJobs={() => setNav("jobs")}
+        />
+      )}
+      {nav === "connectors" && <ConnectorsPage actor={user} initialTab={connectorTab} />}
       {nav === "keywords" && <RegistryPage actor={user} />}
       {nav === "explore" && <ExplorePage actor={user} />}
       {nav === "jobs" && <JobsPage actor={user} />}

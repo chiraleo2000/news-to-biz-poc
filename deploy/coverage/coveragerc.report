@@ -1,0 +1,41 @@
+﻿# Combine + report config (run in a throwaway container with the repo mounted at /src).
+[run]
+source =
+    /src/services/shared/n2b_shared
+    /src/services/worker/n2b_worker
+    /src/services/api/app
+    /src/services/mcp/n2b_mcp
+    /src/services/collector/n2b_collector
+relative_files = False
+
+[paths]
+shared =
+    /src/services/shared/n2b_shared
+    /usr/local/lib/python3.11/site-packages/n2b_shared
+worker =
+    /src/services/worker/n2b_worker
+    /app/n2b_worker
+    /usr/local/lib/python3.11/site-packages/n2b_worker
+api =
+    /src/services/api/app
+    /app/app
+    /usr/local/lib/python3.11/site-packages/app
+mcp =
+    /src/services/mcp/n2b_mcp
+    /app/n2b_mcp
+    /usr/local/lib/python3.11/site-packages/n2b_mcp
+collector =
+    /src/services/collector/n2b_collector
+    /app/n2b_collector
+    /usr/local/lib/python3.11/site-packages/n2b_collector
+
+[report]
+ignore_errors = True
+show_missing = False
+skip_covered = False
+omit =
+    */migrations/*
+    /tests/*
+exclude_also =
+    if __name__ == .__main__.:
+    raise NotImplementedError

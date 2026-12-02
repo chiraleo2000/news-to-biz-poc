@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from urllib.parse import urlparse
 from xml.etree import ElementTree
 
 import feedparser
@@ -13,9 +14,11 @@ from n2b_shared.providers.base import ProviderUnavailable
 logger = logging.getLogger(__name__)
 
 COLLECTOR_KINDS = ("rss", "url_list", "sitemap", "keyword_search", "catalog", "sibling_archive")
-HTTP_PREFIX = "http://"
-HTTPS_PREFIX = "https://"
-HTTP_URL_PREFIXES = (HTTP_PREFIX, HTTPS_PREFIX)
+WEB_SCHEMES = ("http", "https")
+
+
+def _is_web_url(value: object) -> bool:
+    return urlparse(str(value)).scheme in WEB_SCHEMES
 
 
 @dataclass
@@ -52,7 +55,7 @@ def collect_rss(feed_url: str, limit: int = 20, fetch_provider: str | None = Non
     items: list[Item] = []
     for entry in (parsed.entries or [])[:limit]:
         link = str(getattr(entry, "link", "") or "")
-        if not link.startswith(HTTP_URL_PREFIXES):
+        if not _is_web_url(link):
             continue
         published = str(getattr(entry, "published", "") or "") or None
         title = str(getattr(entry, "title", "") or link)
@@ -65,7 +68,7 @@ def collect_rss(feed_url: str, limit: int = 20, fetch_provider: str | None = Non
 def collect_url_list(urls: list[str], limit: int = 20, fetch_provider: str | None = None) -> list[Item]:
     items: list[Item] = []
     for url in urls[:limit]:
-        if not str(url).startswith(HTTP_URL_PREFIXES):
+        if not _is_web_url(url):
             continue
         item = _fetch_item(str(url), str(url), None, fetch_provider)
         if item:
@@ -86,7 +89,7 @@ def collect_sitemap(sitemap_url: str, limit: int = 20, fetch_provider: str | Non
     for node in root.iter():
         if node.tag.endswith("loc") and node.text:
             loc = node.text.strip()
-            if loc.startswith(HTTP_URL_PREFIXES) and not loc.endswith(".xml"):
+            if _is_web_url(loc) and not loc.endswith(".xml"):
                 urls.append(loc)
         if len(urls) >= limit:
             break
