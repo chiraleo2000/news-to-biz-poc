@@ -156,6 +156,7 @@ def test_seed_writes_every_table_once_per_row(data, pipelines):
     run = run_seed()
     cur = run.cur
     assert len(cur.rows("INSERT", "users")) == 3
+    assert len(cur.rows("INSERT", "data_owners")) == len(data["data_owners"]) == 4
     assert len(cur.rows("INSERT", "connections")) == len(seed.connection_rows()) == 11
     assert len(cur.rows("INSERT", "source_configs")) == len(seed.source_rows()) + len(seed.demo_source_rows()) == 12
     assert len(cur.rows("INSERT", "internal_records")) == 28
@@ -237,10 +238,13 @@ def test_legacy_samples_retired_in_the_original_order():
     cur = run_seed().cur
     kinds = [v for v, t, _s, _p in cur.calls if t == "source_configs"]
     # regular + catalog sources, then the retire pass, then the three demo agent sources
-    assert kinds == ["INSERT"] * len(seed.source_rows()) + ["UPDATE"] + ["INSERT"] * len(seed.demo_source_rows())
+    # (the ownership backfill runs afterwards and only ever UPDATEs rows whose owner_id IS NULL)
+    n_inserts = len(seed.source_rows()) + 1 + len(seed.demo_source_rows())
+    assert kinds[:n_inserts] == ["INSERT"] * len(seed.source_rows()) + ["UPDATE"] + ["INSERT"] * len(seed.demo_source_rows())
+    assert set(kinds[n_inserts:]) == {"UPDATE"}
 
-    (conn_params,) = cur.rows("UPDATE", "connections")
-    (src_params,) = cur.rows("UPDATE", "source_configs")
+    (conn_params,) = [p for p in cur.rows("UPDATE", "connections") if p == [seed.LEGACY_NAME]]
+    (src_params,) = [p for p in cur.rows("UPDATE", "source_configs") if p and p[0] == seed.LEGACY_NAME]
     assert conn_params == [seed.LEGACY_NAME]
     assert src_params == [seed.LEGACY_NAME, ["SRC-NEWS-03", "SRC-GOV-AI", "SRC-LAW-01"]]
     first_conn_insert = next(i for i, c in enumerate(cur.calls) if c[:2] == ("INSERT", "connections"))
@@ -250,7 +254,13 @@ def test_legacy_samples_retired_in_the_original_order():
 
 def test_retire_sql_escapes_percent_for_psycopg():
     cur = run_seed().cur
-    for sql in cur.statements("UPDATE", "connections") + cur.statements("UPDATE", "source_configs"):
+    retire = [
+        sql
+        for sql in cur.statements("UPDATE", "connections") + cur.statements("UPDATE", "source_configs")
+        if "ILIKE" in sql
+    ]
+    assert len(retire) == 2
+    for sql in retire:
         assert "ILIKE '%%" in sql
         assert "ILIKE '%e" not in sql  # a bare % would be read as a placeholder
 
@@ -299,6 +309,93 @@ def test_ontology_and_thresholds_payloads():
     assert onto[6] == seed.DEMO_ADMIN_EMAIL
     ((thresholds,),) = cur.rows("INSERT", "pipeline_settings")
     assert thresholds == {"relevance_threshold": 0.35, "similarity_threshold_pct": 65.0, "auto_qa_sample_rate": 0.25}
+
+
+# ------------------------------------------------------------------ data owners (stewards) + provenance backfill
+OWNER_IDS = ["OWN-CYBER-01", "OWN-AI-02", "OWN-DELIVERY-03", "OWN-PARTNER-04"]
+
+
+def test_data_owners_are_unique_and_well_formed(data):
+    owners = data["data_owners"]
+    assert [o["owner_id"] for o in owners] == OWNER_IDS
+    assert not _dupes(o["email"] for o in owners)
+    for o in owners:
+        assert o["name"].strip()
+        assert "@" in o["email"]
+        assert o["scope"] in {"online", "on_prem", "hybrid"}
+        assert o["sla_hours"] > 0
+        assert set(o["owned_buckets"]) <= set(BUCKETS) | {"trend", "agenda", "market", "budget", "partners"}
+        assert set(o["owned_internal_dbs"]) <= LIBRARIES
+    by_id = {o["owner_id"]: o for o in owners}
+    assert by_id["OWN-CYBER-01"]["email"] == seed.DEMO_ADMIN_EMAIL
+    assert by_id["OWN-AI-02"]["email"] == seed.DEMO_USER_EMAIL
+    assert by_id["OWN-CYBER-01"]["owned_buckets"] == ["news", "policy", "laws"]
+    assert by_id["OWN-AI-02"]["owned_internal_dbs"] == ["presales", "capability", "domain"]
+    assert by_id["OWN-DELIVERY-03"]["scope"] == by_id["OWN-PARTNER-04"]["scope"] == "on_prem"
+    assert by_id["OWN-CYBER-01"]["name"] == "สมชาย วรวิทย์"  # Thai text survives the round trip
+
+
+def test_every_internal_library_and_seeded_source_bucket_has_exactly_one_owner(data):
+    owners = data["data_owners"]
+    dbs = [d for o in owners for d in o["owned_internal_dbs"]]
+    assert sorted(dbs) == sorted(LIBRARIES)  # no library unowned, none claimed twice
+    buckets = {b for o in owners for b in o["owned_buckets"]}
+    for row in seed.source_rows() + seed.demo_source_rows():
+        assert row["bucket"] in buckets, row["source_id"]
+
+
+def test_owners_are_seeded_before_everything_that_references_them():
+    cur = run_seed().cur
+    order = [(v, t) for v, t, _s, _p in cur.calls]
+    first_owner = order.index(("INSERT", "data_owners"))
+    for table in ("connections", "source_configs", "internal_records"):
+        assert first_owner < order.index(("INSERT", table)), table
+    first_backfill = next(i for i, c in enumerate(cur.calls) if c[0] == "UPDATE" and "owner_id" in c[2])
+    last_insert = max(i for i, c in enumerate(cur.calls) if c[0] == "INSERT")
+    assert first_backfill > last_insert  # backfill runs once every row it may touch exists
+
+
+def test_owner_rows_are_inserted_once_with_json_lists():
+    rows = {p[0]: p for p in run_seed().cur.rows("INSERT", "data_owners")}
+    assert list(rows) == OWNER_IDS
+    cyber = rows["OWN-CYBER-01"]
+    assert cyber[1:3] == ["สมชาย วรวิทย์", "admin@betimes.local"]
+    assert cyber[3:6] == ["Platform & Cyber Governance", "Platform & Ingestion Lead", "hybrid"]
+    assert cyber[6] == ["news", "policy", "laws"]
+    assert cyber[7] == ["laws", "standards"]
+    assert "DO NOTHING" in run_seed().cur.statements("INSERT", "data_owners")[0]  # never clobbers console edits
+
+
+def test_backfill_only_touches_unowned_rows_and_marks_upload_as_on_prem():
+    cur = run_seed().cur
+    updates = [(t, s, p) for v, t, s, p in cur.calls if v == "UPDATE" and "owner_id" in s]
+    assert updates
+    for table, sql, _p in updates:
+        assert "owner_id IS NULL" in sql, (table, sql)
+    by_sql = {s: p for _t, s, p in updates}
+    upload_conn = next(p for s, p in by_sql.items() if "conn_id = %s" in s)
+    upload_src = next(p for s, p in by_sql.items() if "source_id = %s" in s and "data_origin = 'on_prem'" in s)
+    assert upload_conn == ["OWN-AI-02", "CONN-UPLOAD-01"]  # SRC-UPLOAD-01 is bucket 'technology'
+    assert upload_src == ["OWN-AI-02", "SRC-UPLOAD-01"]
+    internal = {p[0]: p[1] for t, _s, p in updates if t == "internal_records"}
+    assert internal == {
+        "OWN-CYBER-01": ["laws", "standards"],
+        "OWN-AI-02": ["presales", "capability", "domain"],
+        "OWN-DELIVERY-03": ["postsales", "agency"],
+        "OWN-PARTNER-04": ["partners"],
+    }
+    assert all("data_origin = 'on_prem'" in s for t, s, _p in updates if t == "internal_records")
+    by_bucket = {p[0]: p[1] for t, s, p in updates if t == "source_configs" and "bucket = ANY" in s}
+    assert by_bucket["OWN-CYBER-01"] == ["news", "policy", "laws"]
+    assert by_bucket["OWN-AI-02"] == ["technology", "trend", "agenda", "market"]
+
+
+def test_upload_channel_is_claimed_before_the_generic_bucket_pass():
+    cur = run_seed().cur
+    sqls = [c[2] for c in cur.calls if c[0] == "UPDATE" and c[1] == "source_configs" and "owner_id" in c[2]]
+    upload = next(i for i, s in enumerate(sqls) if "source_id = %s" in s)
+    generic = next(i for i, s in enumerate(sqls) if "bucket = ANY" in s)
+    assert upload < generic  # otherwise the technology pass would claim it without the on_prem origin
 
 
 # ------------------------------------------------------------------ Neo4j projection is best effort

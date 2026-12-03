@@ -219,7 +219,7 @@ export const RegistryPage: React.FC<{ actor: AuthUser }> = ({ actor }) => {
   return (
     <div className="space-y-8">
       <div>
-        <h2 className="text-2xl font-bold text-slate-900">
+        <h2 className="text-[20px] font-semibold text-slate-900">
           Step 3: คำสำคัญ · เกณฑ์คะแนน · O3 Router & Ontology ({ontology?.version_id || "v2.1-si-1.0"})
         </h2>
         <p className="text-sm text-slate-500">
@@ -297,7 +297,7 @@ export const RegistryPage: React.FC<{ actor: AuthUser }> = ({ actor }) => {
       {/* O3 Routing & Tagged Records */}
       <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
         <h3 className="mb-3 flex items-center gap-2 text-base font-semibold text-slate-900">
-          <GitFork className="h-4 w-4 text-teal-600" />
+          <GitFork className="h-4 w-4 text-[#107C41]" />
           ผลกำกับคำสำคัญและเส้นทาง O3 (tagged_records · {tagged.length} รายการ)
         </h3>
         <div className="overflow-x-auto">
@@ -344,7 +344,7 @@ export const RegistryPage: React.FC<{ actor: AuthUser }> = ({ actor }) => {
                     {t.pass ? (
                       <div className="flex flex-wrap gap-1">
                         {o3TargetsForType(t.type).map((dst) => (
-                          <span key={dst} className="rounded bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700">
+                          <span key={dst} className="rounded bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700">
                             {dst}
                           </span>
                         ))}
@@ -400,7 +400,7 @@ export const RegistryPage: React.FC<{ actor: AuthUser }> = ({ actor }) => {
                       disabled={!canEdit}
                       onClick={() => void handleDecision(p.proposal_id, "approve")}
                       data-testid={`approve-proposal-${p.proposal_id}`}
-                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-700 disabled:opacity-40"
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#107C41] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#0B5A2F] disabled:opacity-40"
                     >
                       <Check className="h-3.5 w-3.5" /> อนุมัติ
                     </button>
@@ -432,7 +432,7 @@ export const RegistryPage: React.FC<{ actor: AuthUser }> = ({ actor }) => {
       <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm" data-testid="keyword-rounds">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
           <h3 className="flex items-center gap-2 text-base font-semibold text-slate-900">
-            <Sparkles className="h-4 w-4 text-indigo-500" />
+            <Sparkles className="h-4 w-4 text-blue-600" />
             รอบขยายคำพ้อง · ตัวเลือกคำใหม่ · กลุ่มคำสำคัญ
           </h3>
           <div className="flex gap-2">
@@ -482,7 +482,7 @@ export const RegistryPage: React.FC<{ actor: AuthUser }> = ({ actor }) => {
                   <strong>{s.term}</strong> → {s.keyword_term} <span className="text-slate-400">({s.origin})</span>
                 </span>
                 <span className="flex gap-1">
-                  <button type="button" disabled={!canEdit} data-testid={`approve-synonym-${s.synonym_id}`} onClick={() => void handleSynonym(s.synonym_id, "approve")} className="rounded bg-emerald-600 px-2 py-0.5 text-white disabled:opacity-40">อนุมัติ</button>
+                  <button type="button" disabled={!canEdit} data-testid={`approve-synonym-${s.synonym_id}`} onClick={() => void handleSynonym(s.synonym_id, "approve")} className="rounded bg-[#107C41] px-2 py-0.5 text-white disabled:opacity-40">อนุมัติ</button>
                   <button type="button" disabled={!canEdit} onClick={() => void handleSynonym(s.synonym_id, "reject")} className="rounded border px-2 py-0.5 disabled:opacity-40">ปฏิเสธ</button>
                 </span>
               </div>
@@ -579,12 +579,12 @@ export const RegistryPage: React.FC<{ actor: AuthUser }> = ({ actor }) => {
       {ontology && (
         <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
           <h3 className="mb-4 flex items-center gap-2 text-base font-semibold text-slate-900">
-            <BookOpen className="h-4 w-4 text-indigo-600" />
+            <BookOpen className="h-4 w-4 text-blue-600" />
             {ontology.name}
           </h3>
           <div className="grid gap-4 lg:grid-cols-4">
-            <div className="rounded-lg border border-indigo-100 bg-indigo-50/50 p-3.5">
-              <div className="mb-2 text-xs font-bold uppercase text-indigo-800">Base Layer (v2.1)</div>
+            <div className="rounded-lg border border-blue-100 bg-blue-50/50 p-3.5">
+              <div className="mb-2 text-xs font-bold uppercase text-blue-800">Base Layer (v2.1)</div>
               <ul className="space-y-1.5 text-xs">
                 {ontology.base_classes.map((bc) => (
                   <li key={bc.name}>

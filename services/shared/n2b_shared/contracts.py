@@ -155,6 +155,10 @@ class ConnectionOut(BaseModel):
     created_at: datetime
     updated_at: datetime
     api_key_once: str | None = None
+    # Data-management enrichment (additive; None when the caller did not join data_owners)
+    owner_id: str | None = None
+    owner_name: str | None = None
+    data_origin: str | None = None
 
 
 class SourceConfigCreate(BaseModel):
@@ -189,6 +193,14 @@ class SourceConfigOut(BaseModel):
     config_json: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime
     updated_at: datetime
+    # Data-management enrichment (additive)
+    owner_id: str | None = None
+    owner_name: str | None = None
+    owner_email: str | None = None
+    data_origin: str | None = None
+    last_run_at: datetime | None = None
+    record_count: int | None = None
+    endpoint: str | None = None
 
 
 class JobCounts(BaseModel):
@@ -252,6 +264,10 @@ class RawRecordOut(BaseModel):
     files: list[str] = Field(default_factory=list)
     is_counter_evidence: bool = False
     status: str
+    # Data-management enrichment (additive)
+    data_origin: str | None = None
+    owner_id: str | None = None
+    owner_name: str | None = None
 
 
 class ChunkOut(BaseModel):

@@ -30,6 +30,7 @@ def _fingerprint() -> dict:
     conn_ids = [r["conn_id"] for r in seed.connection_rows()]
     source_ids = [r["source_id"] for r in seed.source_rows() + seed.demo_source_rows()]
     kw_ids = [k["keyword_id"] for k in seed.load_seed_data()["keywords"]]
+    owner_ids = [o["owner_id"] for o in seed.load_seed_data()["data_owners"]]
     queries = {
         "internal": ("SELECT record_id, db_target, owner, s3_key, title, fields::text AS f, status "
                      "FROM internal_records WHERE record_id = ANY(%s) ORDER BY 1", (internal_ids,)),
@@ -40,6 +41,12 @@ def _fingerprint() -> dict:
                     "approved_by FROM source_configs WHERE source_id = ANY(%s) ORDER BY 1", (source_ids,)),
         "keywords": ("SELECT keyword_id, term, bucket, weight::text AS w, status FROM keywords "
                      "WHERE keyword_id = ANY(%s) ORDER BY 1", (kw_ids,)),
+        "owners": ("SELECT owner_id, name, email, department, role_title, scope, owned_buckets::text AS b, "
+                   "owned_internal_dbs::text AS d, sla_hours, status FROM data_owners "
+                   "WHERE owner_id = ANY(%s) ORDER BY 1", (owner_ids,)),
+        "ownership": ("SELECT 'source' AS k, source_id AS id, owner_id, data_origin FROM source_configs "
+                      "WHERE source_id = ANY(%s) UNION ALL SELECT 'internal', record_id, owner_id, data_origin "
+                      "FROM internal_records WHERE record_id = ANY(%s) ORDER BY 1, 2", (source_ids, internal_ids)),
     }  # fmt: skip
     return {
         name: hashlib.sha256(repr(_all(sql, params)).encode()).hexdigest() for name, (sql, params) in queries.items()
@@ -101,6 +108,59 @@ def test_keywords_synonyms_ontology_thresholds_present():
     assert len(onto["domain_classes"]) == 3
     (setting,) = _all("SELECT * FROM pipeline_settings WHERE key = 'thresholds'")
     assert {"relevance_threshold", "similarity_threshold_pct", "auto_qa_sample_rate"} <= set(setting["value"])
+
+
+def test_data_owners_are_seeded_with_thai_names_and_scopes():
+    wanted = {o["owner_id"]: o for o in seed.load_seed_data()["data_owners"]}
+    rows = {r["owner_id"]: r for r in _all("SELECT * FROM data_owners WHERE owner_id = ANY(%s)", (list(wanted),))}
+    assert set(rows) == set(wanted) == {"OWN-CYBER-01", "OWN-AI-02", "OWN-DELIVERY-03", "OWN-PARTNER-04"}
+    for owner_id, want in wanted.items():
+        got = rows[owner_id]
+        assert got["name"] == want["name"]  # Thai text round-trips
+        assert got["email"] == want["email"]
+        assert got["scope"] == want["scope"]
+        assert got["owned_buckets"] == want["owned_buckets"]
+        assert got["owned_internal_dbs"] == want["owned_internal_dbs"]
+        assert got["status"] == "active"
+    assert rows["OWN-DELIVERY-03"]["scope"] == rows["OWN-PARTNER-04"]["scope"] == "on_prem"
+
+
+def test_seeded_rows_are_backfilled_with_owner_and_origin():
+    owners = {r["owner_id"] for r in _all("SELECT owner_id FROM data_owners")}
+    libs = {r["record_id"]: r for r in _all("SELECT record_id, db_target, owner_id, data_origin FROM internal_records")}
+    for want in seed.internal_record_rows():
+        got = libs[want["record_id"]]
+        assert got["owner_id"] in owners, want["record_id"]  # every baseline library row has a steward
+        assert got["data_origin"] == "on_prem"
+    by_db = {}
+    for want in seed.internal_record_rows():
+        by_db.setdefault(want["db_target"], set()).add(libs[want["record_id"]]["owner_id"])
+    assert by_db["partners"] == {"OWN-PARTNER-04"}
+    assert by_db["laws"] == by_db["standards"] == {"OWN-CYBER-01"}
+
+    upload_src = _all("SELECT owner_id, data_origin FROM source_configs WHERE source_id = 'SRC-UPLOAD-01'")[0]
+    upload_conn = _all("SELECT owner_id, data_origin FROM connections WHERE conn_id = 'CONN-UPLOAD-01'")[0]
+    assert upload_src["data_origin"] == upload_conn["data_origin"] == "on_prem"
+    assert upload_src["owner_id"] in owners
+    rss = _all("SELECT owner_id, data_origin FROM source_configs WHERE source_id = 'SRC-RSS-01'")[0]
+    assert rss["data_origin"] == "online"
+    assert rss["owner_id"] in owners
+
+
+def test_reseed_never_overwrites_a_reassigned_owner():
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute("SELECT owner_id FROM internal_records WHERE record_id = 'PTN-007'")
+        original = cur.fetchone()["owner_id"]
+        cur.execute("UPDATE internal_records SET owner_id = 'OWN-AI-02' WHERE record_id = 'PTN-007'")
+        conn.commit()
+    try:
+        seed.seed_defaults()
+        (row,) = _all("SELECT owner_id FROM internal_records WHERE record_id = 'PTN-007'")
+        assert row["owner_id"] == "OWN-AI-02"
+    finally:
+        with get_conn() as conn, conn.cursor() as cur:
+            cur.execute("UPDATE internal_records SET owner_id = %s WHERE record_id = 'PTN-007'", (original,))
+            conn.commit()
 
 
 def test_no_legacy_example_sources_stay_active():

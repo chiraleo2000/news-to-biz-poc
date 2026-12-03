@@ -99,8 +99,8 @@ export const StoresPanel: React.FC<{ actor: AuthUser; refreshKey?: number }> = (
     <div className="space-y-3" data-testid="stores-panel">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h3 className="text-lg font-semibold text-slate-900">ปลายทาง 4 ฐาน (ส่วนที่ 2)</h3>
-          <p className="text-xs text-slate-500">ตรวจว่าข้อมูลที่ฐานข้อมูลบอกว่ามี มีไฟล์/โหนด/โน้ตจริงในที่เก็บอื่นครบ</p>
+          <h3 className="text-lg font-semibold text-slate-900">ที่เก็บข้อมูล 4 แห่งตรงกันหรือไม่</h3>
+          <p className="text-xs text-slate-500">ระบบตรวจให้เองว่าข้อมูลที่ทะเบียนบอกว่ามี มีไฟล์ ความสัมพันธ์ และโน้ตจริงครบในทุกที่เก็บ</p>
         </div>
         <div className="flex items-center gap-2">
           {data && (
@@ -108,7 +108,7 @@ export const StoresPanel: React.FC<{ actor: AuthUser; refreshKey?: number }> = (
               data-testid="reconcile-status"
               className={`rounded-full px-3 py-1 text-xs font-semibold ${data.ok ? "bg-emerald-100 text-emerald-800" : "bg-rose-100 text-rose-800"}`}
             >
-              {data.ok ? "ตรงกันทั้ง 4 ฐาน (mismatch = 0)" : `พบไม่ตรงกัน ${data.mismatches} รายการ`}
+              {data.ok ? "ตรงกันทั้ง 4 แห่ง (ไม่พบความต่าง)" : `พบไม่ตรงกัน ${data.mismatches} รายการ`}
             </span>
           )}
           <button
@@ -128,48 +128,48 @@ export const StoresPanel: React.FC<{ actor: AuthUser; refreshKey?: number }> = (
             <StoreCard
               testId="store-minio"
               icon={<HardDrive className="h-4 w-4" />}
-              title="MinIO (S3)"
-              subtitle="ไฟล์ต้นฉบับ / อ่านแล้ว / โครงสร้าง"
+              title="ที่เก็บไฟล์ต้นฉบับ (MinIO)"
+              subtitle="ไฟล์ดิบ ข้อความที่อ่านแล้ว ผลวิเคราะห์"
               ok={storeOk("minio")}
             >
-              <Row k="raw/ ต้นฉบับ" v={data.stores.minio.raw} />
-              <Row k="parsed/ ข้อความที่อ่านแล้ว" v={data.stores.minio.parsed} />
-              <Row k="structured/ กราฟและผลวิเคราะห์" v={data.stores.minio.structured} />
-              <Row k="internal/ ฐานภายใน" v={data.stores.minio.internal} />
+              <Row k="ไฟล์ต้นฉบับ" v={data.stores.minio.raw} />
+              <Row k="ข้อความที่อ่านแล้ว" v={data.stores.minio.parsed} />
+              <Row k="กราฟและผลวิเคราะห์" v={data.stores.minio.structured} />
+              <Row k="เอกสารคลังภายใน" v={data.stores.minio.internal} />
             </StoreCard>
             <StoreCard
               testId="store-postgres"
               icon={<Database className="h-4 w-4" />}
-              title="PostgreSQL + pgvector"
-              subtitle="ทะเบียน หลักฐาน chunk เวกเตอร์"
+              title="ฐานข้อมูลหลัก (PostgreSQL)"
+              subtitle="ทะเบียน หลักฐาน และดัชนีค้นหา"
               ok={storeOk("postgres")}
             >
-              <Row k="payloads" v={data.stores.postgres.payloads} />
-              <Row k="raw_records" v={data.stores.postgres.raw_records} />
-              <Row k="chunks (พร้อมเวกเตอร์)" v={data.stores.postgres.chunks} />
-              <Row k="evidence" v={data.stores.postgres.evidence} />
-              <Row k="signals / analysis_results" v={(data.stores.postgres.signals ?? 0) + (data.stores.postgres.analysis_results ?? 0)} />
+              <Row k="ข้อมูลที่รับเข้า" v={data.stores.postgres.payloads} />
+              <Row k="รายการข้อมูลดิบ" v={data.stores.postgres.raw_records} />
+              <Row k="ชิ้นข้อความที่ทำดัชนีแล้ว" v={data.stores.postgres.chunks} />
+              <Row k="หลักฐานอ้างอิง" v={data.stores.postgres.evidence} />
+              <Row k="สัญญาณและผลวิเคราะห์" v={(data.stores.postgres.signals ?? 0) + (data.stores.postgres.analysis_results ?? 0)} />
             </StoreCard>
             <StoreCard
               testId="store-neo4j"
               icon={<Network className="h-4 w-4" />}
-              title="Neo4j"
-              subtitle="กราฟความรู้ (canonical_id)"
+              title="กราฟความรู้ (Neo4j)"
+              subtitle="ความสัมพันธ์ระหว่างเรื่องต่างๆ"
               ok={storeOk("neo4j")}
             >
               <Row k="โหนด" v={data.stores.neo4j.nodes} />
               <Row k="เส้นความสัมพันธ์" v={data.stores.neo4j.edges} />
-              <Row k="graph_outbox ที่ฉายแล้ว" v={data.stores.postgres.graph_outbox} />
+              <Row k="รายการที่ส่งเข้ากราฟแล้ว" v={data.stores.postgres.graph_outbox} />
             </StoreCard>
             <StoreCard
               testId="store-vault"
               icon={<FileText className="h-4 w-4" />}
-              title="Obsidian vault"
-              subtitle="โน้ต .md พร้อม wikilink"
+              title="สมุดโน้ต (Obsidian)"
+              subtitle="โน้ตสรุปต่อเรื่อง"
               ok={storeOk("vault")}
             >
-              <Row k="โน้ตใน PostgreSQL" v={data.stores.vault.notes_db} />
-              <Row k="ไฟล์ .md จริง" v={data.stores.vault.files} />
+              <Row k="โน้ตในทะเบียน" v={data.stores.vault.notes_db} />
+              <Row k="ไฟล์โน้ตจริง" v={data.stores.vault.files} />
             </StoreCard>
           </div>
           <details className="rounded-xl border border-slate-200 bg-white p-3 text-xs" data-testid="reconcile-checks">

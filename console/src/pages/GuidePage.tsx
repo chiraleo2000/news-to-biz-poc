@@ -71,7 +71,7 @@ const Card: React.FC<{
   <section className="rounded-2xl border border-slate-200 bg-white p-5" data-testid={`channel-card-${id}`}>
     <header className="mb-3 flex flex-wrap items-start justify-between gap-3">
       <div className="flex items-start gap-3">
-        <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-900 text-lg font-bold text-white">{letter}</span>
+        <span className="flex h-10 w-10 items-center justify-center rounded-md bg-[#0F6CBD] text-lg font-bold text-white">{letter}</span>
         <div>
           <h3 className="flex items-center gap-2 text-lg font-semibold text-slate-900">
             {icon}
@@ -281,7 +281,7 @@ export const GuidePage: React.FC<{
     <div className="space-y-6" data-testid="guide-page">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h2 className="text-2xl font-bold text-slate-900">เริ่มต้นเชื่อมข้อมูล</h2>
+          <h2 className="text-[20px] font-semibold text-slate-900">เริ่มต้นเชื่อมข้อมูล</h2>
           <p className="text-sm text-slate-500">
             เลือกช่องทาง A–D ส่งข้อมูลเข้า แล้วดูว่ามันเดินผ่าน Step 1–7 จนถึงปลายทาง 4 ฐานครบหรือไม่
           </p>
@@ -294,7 +294,7 @@ export const GuidePage: React.FC<{
               type="button"
               data-testid={`shell-${k}`}
               onClick={() => setShell(k)}
-              className={`rounded-md px-2.5 py-1 font-semibold ${shell === k ? "bg-slate-900 text-white" : "border border-slate-200 bg-white text-slate-600"}`}
+              className={`rounded-md px-2.5 py-1 font-semibold ${shell === k ? "bg-[#0F6CBD] text-white" : "border border-slate-200 bg-white text-slate-600"}`}
             >
               {k === "bash" ? "bash / curl" : "PowerShell"}
             </button>

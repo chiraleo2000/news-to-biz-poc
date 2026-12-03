@@ -28,7 +28,9 @@ from n2b_shared.text_utils import canonicalize_url, sha256_text
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel
 
-from ..auth import ActorContext, record_audit_event, verify_ingest_caller
+from ..auth import ActorContext, record_audit_event, require_user_or_admin, verify_ingest_caller
+from ..ownership import resolve_ownership
+from ..showcase_data import SHOWCASE_ITEMS
 
 router = APIRouter(prefix="/v1", tags=["ingest"])
 _SQL_GET_SOURCE = "SELECT * FROM source_configs WHERE source_id = %s"
@@ -76,6 +78,7 @@ def enqueue_document_payload(conn, req: EnqueueRequest) -> dict[str, Any]:
             raise ValueError(f"Source {req.source_id} is '{src['status']}', must be active")
 
         resolved_bucket = req.bucket or src["bucket"]
+        data_origin, owner_id = resolve_ownership(cur, src, req.channel, resolved_bucket)
 
         if req.idempotency_key:
             cur.execute(
@@ -139,9 +142,9 @@ def enqueue_document_payload(conn, req: EnqueueRequest) -> dict[str, Any]:
                 payload_id, source_id, type, bucket, url, canonical_url, origin_key,
                 title, published_at, event_date, effective_date, date_precision,
                 content_type, content_hash, file_size, minio_raw_key, idempotency_key,
-                is_counter_evidence, provenance, status
+                is_counter_evidence, provenance, data_origin, owner_id, status
             )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'queued')
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'queued')
             """,
             (
                 payload_id,
@@ -163,6 +166,8 @@ def enqueue_document_payload(conn, req: EnqueueRequest) -> dict[str, Any]:
                 req.idempotency_key,
                 req.is_counter_evidence,
                 Jsonb(payload_obj.provenance.model_dump(mode="json")),
+                data_origin,
+                owner_id,
             ),
         )
         cur.execute(
@@ -411,6 +416,7 @@ def ingest_urls(
             if src["status"] != "active":
                 raise HTTPException(status_code=400, detail=f"Source {body.source_id} must be active")
             resolved_bucket = body.bucket or src["bucket"]
+            data_origin, owner_id = resolve_ownership(cur, src, actor.channel, resolved_bucket)
 
             for raw_url in body.urls:
                 payload_id = f"P-{uuid.uuid4().hex[:10].upper()}"
@@ -433,9 +439,9 @@ def ingest_urls(
                     """
                     INSERT INTO payloads (
                         payload_id, source_id, type, bucket, url, canonical_url,
-                        content_type, minio_raw_key, provenance, status
+                        content_type, minio_raw_key, provenance, data_origin, owner_id, status
                     )
-                    VALUES (%s, %s, %s, %s, %s, %s, 'text/html', %s, %s, 'queued')
+                    VALUES (%s, %s, %s, %s, %s, %s, 'text/html', %s, %s, %s, %s, 'queued')
                     """,
                     (
                         payload_id,
@@ -446,6 +452,8 @@ def ingest_urls(
                         canon_url,
                         minio_key,
                         Jsonb(prov.model_dump(mode="json")),
+                        data_origin,
+                        owner_id,
                     ),
                 )
                 cur.execute(
@@ -536,6 +544,7 @@ def request_upload(
             payload_id = f"P-{uuid.uuid4().hex[:10].upper()}"
             minio_key = f"{body.type}/{payload_id}/{safe_filename}"
             resolved_bucket = body.bucket or src["bucket"]
+            data_origin, owner_id = resolve_ownership(cur, src, "upload", resolved_bucket)
             prov = Provenance(
                 channel="upload",
                 actor=actor.actor,
@@ -547,9 +556,9 @@ def request_upload(
                 INSERT INTO payloads (
                     payload_id, source_id, type, bucket, origin_key, title,
                     published_at, event_date, content_type, content_hash, file_size,
-                    minio_raw_key, is_counter_evidence, provenance, status
+                    minio_raw_key, is_counter_evidence, provenance, data_origin, owner_id, status
                 )
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'awaiting_upload')
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'awaiting_upload')
                 """,
                 (
                     payload_id,
@@ -566,6 +575,8 @@ def request_upload(
                     minio_key,
                     body.is_counter_evidence,
                     Jsonb(prov.model_dump(mode="json")),
+                    data_origin,
+                    owner_id,
                 ),
             )
         conn.commit()
@@ -633,3 +644,44 @@ def commit_upload(
     xadd_json(r, STREAM_INGEST, {"job_id": job_id, "payload_id": payload_id, "mode": "file"})
 
     return {"payload_id": payload_id, "job_id": job_id, "state": "queued"}
+
+
+@router.post("/demo/seed-showcase")
+def seed_showcase(actor: Annotated[ActorContext, Depends(require_user_or_admin)]) -> dict[str, Any]:
+    """Idempotently ingest curated examples with real, clickable source URLs across every ingestion channel."""
+    results: list[dict[str, Any]] = []
+    with get_conn() as conn:
+        for item in SHOWCASE_ITEMS:
+            req = EnqueueRequest(
+                source_id=item["source_id"],
+                doc_type=item["type"],
+                bucket=item["bucket"],
+                url=item["url"],
+                origin_key=None,
+                title=item["title"],
+                published_at=datetime.now(UTC).date(),
+                event_date=None,
+                effective_date=None,
+                date_precision="day",
+                content_type="text/plain",
+                text=item["text"],
+                idempotency_key=f"showcase:{item['id']}",
+                is_counter_evidence=False,
+                channel=item["channel"],
+                actor=actor.actor,
+                role=actor.role,
+                provider=item["provider"],
+                run_id="RUN-SHOWCASE",
+            )
+            entry = {"id": item["id"], "url": item["url"], "channel": item["channel"], "provider": item["provider"], "source_id": item["source_id"]}
+            try:
+                results.append({**entry, **enqueue_document_payload(conn, req)})
+            except (LookupError, ValueError) as exc:
+                conn.rollback()  # e.g. the source is not active in this stack; keep seeding the rest
+                results.append({**entry, "state": "skipped", "duplicate": False, "reason": str(exc)})
+    return {
+        "seeded": sum(1 for r in results if r["state"] == "queued"),
+        "duplicates": sum(1 for r in results if r.get("duplicate")),
+        "skipped": sum(1 for r in results if r["state"] == "skipped"),
+        "items": results,
+    }

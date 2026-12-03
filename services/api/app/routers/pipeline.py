@@ -220,9 +220,11 @@ def list_tagged_records(limit: int = 100) -> list[dict[str, Any]]:
     with get_conn() as conn, conn.cursor() as cur:
         cur.execute(
             """
-            SELECT t.*, r.title, r.origin_key, r.doc_version
+            SELECT t.*, r.title, r.origin_key, r.doc_version, r.canonical_url, r.data_origin, r.owner_id,
+                   o.name AS owner_name
             FROM tagged_records t
             JOIN raw_records r ON r.raw_id = t.raw_id
+            LEFT JOIN data_owners o ON o.owner_id = r.owner_id
             ORDER BY t.created_at DESC
             LIMIT %s
             """,
@@ -237,9 +239,11 @@ def list_signals(limit: int = 100) -> list[dict[str, Any]]:
     with get_conn() as conn, conn.cursor() as cur:
         cur.execute(
             """
-            SELECT s.*, r.title, r.bucket, r.type, r.published_at, r.event_date
+            SELECT s.*, r.title, r.bucket, r.type, r.published_at, r.event_date, r.canonical_url,
+                   r.data_origin, r.owner_id, o.name AS owner_name
             FROM signals s
             LEFT JOIN raw_records r ON r.raw_id = s.raw_id
+            LEFT JOIN data_owners o ON o.owner_id = r.owner_id
             ORDER BY s.created_at DESC
             LIMIT %s
             """,

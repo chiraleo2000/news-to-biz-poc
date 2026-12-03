@@ -22,6 +22,7 @@ from psycopg.types.json import Jsonb
 
 from .auth import hash_api_key
 from .catalog_data import load_partners, load_source_catalog
+from .seed_owners import backfill_ownership, seed_data_owners
 
 logger = logging.getLogger(__name__)
 
@@ -385,6 +386,8 @@ def seed_defaults() -> None:
     with get_conn() as conn:
         with conn.cursor() as cur:
             _seed_demo_users(cur)
+            owners = load_seed_data()["data_owners"]
+            n_owners = seed_data_owners(cur, owners)  # owners first: connections/sources/records reference them
             n_connections = _seed_connections(cur)
             _retire_legacy_connections(cur)
             n_sources = _upsert_sources(cur, source_rows())
@@ -394,13 +397,16 @@ def seed_defaults() -> None:
             _seed_ontology(cur)
             n_keywords = _seed_keywords(cur)
             n_records = _seed_internal_base(cur)
+            backfill_ownership(cur, owners)
         conn.commit()
     _project_internal_neo4j()
     logger.info(
-        "Seeded %d demo accounts, %d connections, %d sources, ontology, %d keywords, %d internal DB records.",
+        "Seeded %d demo accounts, %d connections, %d sources, ontology, %d keywords, %d internal DB records, "
+        "%d data owners.",
         len(_DEMO_USERS),
         n_connections,
         n_sources,
         n_keywords,
         n_records,
+        n_owners,
     )

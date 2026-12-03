@@ -15,6 +15,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
 from ..auth import ActorContext, record_audit_event, require_user_or_admin
+from ..ownership import audit, owner_for_internal_db, require_assignable_owner, update_row
 
 router = APIRouter(prefix="/v1/internal", tags=["internal-db"])
 logger = logging.getLogger(__name__)
@@ -25,6 +26,11 @@ class InternalUploadIn(BaseModel):
     filename: str = "entry.json"
     content: str = ""
     fields: dict[str, Any] = Field(default_factory=dict)
+    owner_id: str | None = None  # data owner (steward); defaults to the owner of this library
+
+
+class InternalRecordPatch(BaseModel):
+    owner_id: str | None = None  # null un-assigns
 
 
 def _validate_db_target(db_target: str) -> str:
@@ -100,10 +106,51 @@ def list_internal_records(db_target: str) -> list[dict[str, Any]]:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     with get_conn() as conn, conn.cursor() as cur:
         cur.execute(
-            "SELECT * FROM internal_records WHERE db_target = %s ORDER BY created_at DESC",
+            """
+            SELECT i.*, o.name AS owner_name, o.email AS owner_email
+            FROM internal_records i LEFT JOIN data_owners o ON o.owner_id = i.owner_id
+            WHERE i.db_target = %s ORDER BY i.created_at DESC
+            """,
             (target,),
         )
         return cur.fetchall()
+
+
+@router.patch(
+    "/{db_target}/{record_id}",
+    responses={
+        400: {"description": "Invalid internal DB target or inactive owner"},
+        404: {"description": "Internal record or data owner not found"},
+    },
+)
+def reassign_internal_record(
+    db_target: str,
+    record_id: str,
+    body: InternalRecordPatch,
+    actor: Annotated[ActorContext, Depends(require_user_or_admin)],
+) -> dict[str, Any]:
+    """Reassign the data owner of one internal-library record (audited)."""
+    try:
+        target = _validate_db_target(db_target)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT owner_id FROM internal_records WHERE record_id = %s AND db_target = %s", (record_id, target))
+            before = cur.fetchone()
+            if not before:
+                raise HTTPException(status_code=404, detail="Internal record not found")
+            require_assignable_owner(cur, body.owner_id)
+            update_row(cur, "internal_records", "record_id", record_id, {"owner_id": body.owner_id}, touch=False)
+            audit(conn, actor, "reassign_internal_record", record_id, {"owner_id": before["owner_id"]}, {"owner_id": body.owner_id})
+            cur.execute(
+                "SELECT i.*, o.name AS owner_name, o.email AS owner_email FROM internal_records i "
+                "LEFT JOIN data_owners o ON o.owner_id = i.owner_id WHERE i.record_id = %s",
+                (record_id,),
+            )
+            updated = cur.fetchone()
+        conn.commit()
+    return require_row(updated, what="reassigned internal record")
 
 
 @router.post(
@@ -126,6 +173,8 @@ def upload_internal_record(
 
     with get_conn() as conn:
         with conn.cursor() as cur:
+            require_assignable_owner(cur, body.owner_id)
+            owner_id = body.owner_id or owner_for_internal_db(cur, target)
             cur.execute(
                 """
                 SELECT COALESCE(MAX(version), 0) AS max_ver
@@ -172,9 +221,10 @@ def upload_internal_record(
             cur.execute(
                 """
                 INSERT INTO internal_records (
-                    record_id, db_target, file_id, version, owner, s3_key, title, fields, parsed_file, evidence_ids, status
+                    record_id, db_target, file_id, version, owner, s3_key, title, fields, parsed_file, evidence_ids,
+                    status, owner_id, data_origin
                 )
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'stored')
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'stored', %s, 'on_prem')
                 RETURNING *
                 """,
                 (
@@ -188,6 +238,7 @@ def upload_internal_record(
                     Jsonb(merged_fields),
                     Jsonb(parsed_file),
                     Jsonb([f"EV-{file_id}"]),
+                    owner_id,
                 ),
             )
             created = cur.fetchone()

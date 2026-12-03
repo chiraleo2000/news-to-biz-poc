@@ -1,6 +1,8 @@
-import { useEffect, useState } from "react";
-import { AuthUser, RoleType, clearSession, getStoredSession, storeSession } from "./api";
-import { NavKey, Shell } from "./components/Shell";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { AssetKind, AuthUser, RoleType, clearSession, getStoredSession, storeSession } from "./api";
+import { Shell } from "./components/Shell";
+import { ExploreTabKey, NavKey, StudioContext, StudioContextValue } from "./components/StudioContext";
+import { LineageInspectorDrawer } from "./components/FoundryUI";
 import { LoginPage } from "./pages/LoginPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { ConnectorsPage, ConnectorTab } from "./pages/ConnectorsPage";
@@ -8,11 +10,17 @@ import { GuidePage } from "./pages/GuidePage";
 import { RegistryPage } from "./pages/RegistryPage";
 import { ExplorePage } from "./pages/ExplorePage";
 import { JobsPage } from "./pages/JobsPage";
+import { DataOwnersPage } from "./pages/DataOwnersPage";
 
 export default function App() {
   const [user, setUser] = useState<AuthUser | null>(() => getStoredSession()?.user ?? null);
   const [nav, setNav] = useState<NavKey>("home");
   const [connectorTab, setConnectorTab] = useState<ConnectorTab>("connections");
+  const [lineage, setLineage] = useState<{ kind: AssetKind; id: string } | null>(null);
+  const [focusOwner, setFocusOwner] = useState<string | null>(null);
+  const [crumb, setCrumb] = useState<string | null>(null);
+  const [dataVersion, setDataVersion] = useState(0);
+  const [exploreTab, setExploreTab] = useState<ExploreTabKey>("assets");
 
   useEffect(() => {
     const sess = getStoredSession();
@@ -44,35 +52,75 @@ export default function App() {
     }
   };
 
+  const navigate = useCallback((key: NavKey) => {
+    setCrumb(null);
+    setExploreTab("assets");
+    setNav(key);
+  }, []);
+
+  const ctx = useMemo<StudioContextValue>(
+    () => ({
+      openLineage: (kind, id) => setLineage({ kind, id }),
+      openOwner: (ownerId) => {
+        setFocusOwner(ownerId ?? null);
+        setCrumb(null);
+        setNav("owners");
+      },
+      navigate,
+      openExplore: (tab) => {
+        setExploreTab(tab);
+        setCrumb(null);
+        setNav("explore");
+      },
+      setCrumb,
+      dataVersion,
+    }),
+    [navigate, dataVersion]
+  );
+
   if (!user) return <LoginPage onAuthenticated={(u) => setUser(u)} />;
 
   return (
-    <Shell
-      user={user}
-      nav={nav}
-      onNav={setNav}
-      onRole={(role) => void switchDemoRole(role)}
-      onLogout={() => {
-        clearSession();
-        setUser(null);
-        setNav("home");
-      }}
-    >
-      {nav === "home" && <DashboardPage actor={user} onNav={setNav} />}
-      {nav === "guide" && (
-        <GuidePage
+    <StudioContext.Provider value={ctx}>
+      <Shell
+        user={user}
+        nav={nav}
+        onNav={navigate}
+        crumb={crumb}
+        onRole={(role) => void switchDemoRole(role)}
+        onLogout={() => {
+          clearSession();
+          setUser(null);
+          setLineage(null);
+          navigate("home");
+        }}
+      >
+        {nav === "home" && <DashboardPage actor={user} onNav={navigate} />}
+        {nav === "guide" && (
+          <GuidePage
+            actor={user}
+            onOpenConnectors={(tab) => {
+              setConnectorTab(tab);
+              navigate("connectors");
+            }}
+            onOpenJobs={() => navigate("jobs")}
+          />
+        )}
+        {nav === "connectors" && <ConnectorsPage actor={user} initialTab={connectorTab} />}
+        {nav === "owners" && <DataOwnersPage actor={user} focusOwnerId={focusOwner} onFocusConsumed={() => setFocusOwner(null)} />}
+        {nav === "keywords" && <RegistryPage actor={user} />}
+        {nav === "explore" && <ExplorePage actor={user} initialTab={exploreTab} />}
+        {nav === "jobs" && <JobsPage actor={user} />}
+      </Shell>
+      {lineage && (
+        <LineageInspectorDrawer
           actor={user}
-          onOpenConnectors={(tab) => {
-            setConnectorTab(tab);
-            setNav("connectors");
-          }}
-          onOpenJobs={() => setNav("jobs")}
+          kind={lineage.kind}
+          assetId={lineage.id}
+          onClose={() => setLineage(null)}
+          onChanged={() => setDataVersion((v) => v + 1)}
         />
       )}
-      {nav === "connectors" && <ConnectorsPage actor={user} initialTab={connectorTab} />}
-      {nav === "keywords" && <RegistryPage actor={user} />}
-      {nav === "explore" && <ExplorePage actor={user} />}
-      {nav === "jobs" && <JobsPage actor={user} />}
-    </Shell>
+    </StudioContext.Provider>
   );
 }

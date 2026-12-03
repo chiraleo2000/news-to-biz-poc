@@ -541,5 +541,81 @@
       "type": "law",
       "bucket": "laws"
     }
+  ],
+  "data_owners": [
+    {
+      "owner_id": "OWN-CYBER-01",
+      "name": "สมชาย วรวิทย์",
+      "email": "admin@betimes.local",
+      "department": "Platform & Cyber Governance",
+      "role_title": "Platform & Ingestion Lead",
+      "scope": "hybrid",
+      "owned_buckets": [
+        "news",
+        "policy",
+        "laws"
+      ],
+      "owned_internal_dbs": [
+        "laws",
+        "standards"
+      ],
+      "sla_hours": 12,
+      "notes": "ดูแลช่องทางรับข้อมูลออนไลน์ด้านข่าวไซเบอร์ นโยบาย และกฎหมาย รวมถึงคลังกฎหมาย/มาตรฐานภายใน"
+    },
+    {
+      "owner_id": "OWN-AI-02",
+      "name": "นิดา วิเคราะห์",
+      "email": "user@betimes.local",
+      "department": "AI & GovTech Intelligence",
+      "role_title": "AI & GovTech Data Owner",
+      "scope": "hybrid",
+      "owned_buckets": [
+        "technology",
+        "trend",
+        "agenda",
+        "market"
+      ],
+      "owned_internal_dbs": [
+        "presales",
+        "capability",
+        "domain"
+      ],
+      "sla_hours": 24,
+      "notes": "ดูแลข่าวเทคโนโลยี แนวโน้ม และตลาด พร้อมฐาน Presales / Capability / Domain ภายในองค์กร"
+    },
+    {
+      "owner_id": "OWN-DELIVERY-03",
+      "name": "ธนพล ส่งมอบ",
+      "email": "delivery@betimes.local",
+      "department": "Enterprise Delivery & Post-sales",
+      "role_title": "Post-sales & Agency Steward",
+      "scope": "on_prem",
+      "owned_buckets": [
+        "budget",
+        "agency"
+      ],
+      "owned_internal_dbs": [
+        "postsales",
+        "agency"
+      ],
+      "sla_hours": 48,
+      "notes": "ดูแลข้อมูลหลังการขาย โครงการส่งมอบ และไดเรกทอรีหน่วยงานลูกค้า"
+    },
+    {
+      "owner_id": "OWN-PARTNER-04",
+      "name": "พิมพ์ใจ พันธมิตร",
+      "email": "partners@betimes.local",
+      "department": "Partner Ecosystem",
+      "role_title": "Partner Ecosystem Owner",
+      "scope": "on_prem",
+      "owned_buckets": [
+        "partners"
+      ],
+      "owned_internal_dbs": [
+        "partners"
+      ],
+      "sla_hours": 72,
+      "notes": "ดูแลไดเรกทอรีพาร์ทเนอร์และข้อมูลคอนซอร์เทียม"
+    }
   ]
 }

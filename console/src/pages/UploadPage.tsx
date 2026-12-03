@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from "react";
-import { FileUp, Send, UploadCloud } from "lucide-react";
+import { ExternalLink, FileUp, Globe, Send, UploadCloud } from "lucide-react";
 import { AuthUser, apiFetch, jobStateBadgeClass, sha256Hex } from "../api";
+import { Notice, OriginBadge, PageHeader, useOwnerOptions } from "../components/FoundryUI";
+import { PRESET_NEWS_URLS } from "../constants";
 
 interface UploadItemStatus {
   id: string;
@@ -46,6 +48,8 @@ export const UploadPage: React.FC<{ actor: AuthUser }> = ({ actor }) => {
   const [bucket, setBucket] = useState("technology");
   const [sourceId, setSourceId] = useState("SRC-UPLOAD-01");
   const [title, setTitle] = useState("");
+  const [ownerId, setOwnerId] = useState("");
+  const owners = useOwnerOptions(actor);
   const [items, setItems] = useState<UploadItemStatus[]>([]);
   const [error, setError] = useState<string | null>(null);
 
@@ -110,6 +114,7 @@ export const UploadPage: React.FC<{ actor: AuthUser }> = ({ actor }) => {
           size: file.size || 1,
           content_type: contentType,
           title: title || file.name,
+          ...(ownerId ? { owner_id: ownerId } : {}),
           ...(digest ? { sha256: digest } : {}),
         }),
       });
@@ -228,229 +233,241 @@ export const UploadPage: React.FC<{ actor: AuthUser }> = ({ actor }) => {
   };
 
   const canWrite = actor.role !== "viewer";
+  const FORMAT_CHIPS = ["PDF", "DOCX", "HTML", "MD", "TXT", "CSV", "PNG/OCR", "ZIP"];
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-bold text-slate-900">ส่งเอกสาร</h2>
-        <p className="text-sm text-slate-500">
-          อัปโหลดรายงานหรือ PDF ที่ไม่มีในข่าว เช่น งานวิจัย Forrester หรือรายงานความปลอดภัย
-        </p>
-      </div>
+    <div className="space-y-4">
+      <PageHeader
+        icon={<UploadCloud className="h-5 w-5" />}
+        title="ส่งเอกสาร · Ingestion Studio"
+        subtitle="อัปโหลดรายงานหรือ PDF (On-Premises) หรือวางข่าว/ลิงก์ (Online) — ระบบกำกับ Origin, เจ้าของข้อมูล และส่งเข้า Step 1–7"
+      />
 
-      {error && (
-        <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</div>
-      )}
-      {lineNotice && (
-        <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
-          {lineNotice}
-        </div>
-      )}
+      {error && <Notice tone="error">{error}</Notice>}
+      {lineNotice && <Notice tone="success">{lineNotice}</Notice>}
       {manualNotice && (
-        <div
-          data-testid="manual-ingest-notice"
-          className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900"
-        >
+        <Notice tone="info" testId="manual-ingest-notice">
           {manualNotice}
-        </div>
+        </Notice>
       )}
 
-      <div className="grid gap-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm md:grid-cols-4">
-        <div>
-          <label htmlFor="upload-doc-type" className="mb-1 block text-xs font-medium text-slate-600">
-            ประเภทเอกสาร
-          </label>
-          <select
-            id="upload-doc-type"
-            value={docType}
-            onChange={(e) => setDocType(e.target.value)}
-            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-          >
-            <option value="report">รายงานวิจัย</option>
-            <option value="law">กฎหมายหรือประกาศ</option>
-            <option value="agency">เอกสารหน่วยงาน</option>
-            <option value="news">ข่าว</option>
-          </select>
-        </div>
-        <div>
-          <label htmlFor="upload-bucket" className="mb-1 block text-xs font-medium text-slate-600">
-            เรื่องที่เกี่ยวกับ
-          </label>
-          <select
-            id="upload-bucket"
-            value={bucket}
-            onChange={(e) => setBucket(e.target.value)}
-            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-          >
-            {Object.entries(TOPIC_LABELS).map(([key, label]) => (
-              <option key={key} value={key}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="hidden">
-          <input id="upload-source-id" type="text" value={sourceId} readOnly />
-        </div>
-        <div>
-          <label htmlFor="upload-title" className="mb-1 block text-xs font-medium text-slate-600">
-            ชื่อเรื่อง (ไม่บังคับ)
-          </label>
-          <input
-            id="upload-title"
-            type="text"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder="ใช้ชื่อไฟล์หากเว้นว่าง"
-            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-          />
-        </div>
+      <div className="grid gap-4 xl:grid-cols-2">
+        {/* ------------------------------------------------------------ left: On-Premises upload */}
+        <section className="f-card overflow-hidden" data-testid="upload-onprem-card">
+          <div className="flex items-center justify-between border-b border-line bg-[#E6F4EA]/50 px-4 py-2.5">
+            <h3 className="text-[14px] font-semibold text-[#107C41]">On-Premises Multi-Format Upload</h3>
+            <OriginBadge origin="on_prem" />
+          </div>
+          <div className="space-y-4 p-4">
+            <div className="grid gap-3 md:grid-cols-2">
+              <div>
+                <label htmlFor="upload-doc-type" className="mb-1 block text-[11px] font-semibold text-slate-600">
+                  ประเภทเอกสาร
+                </label>
+                <select id="upload-doc-type" value={docType} onChange={(e) => setDocType(e.target.value)} className="f-select w-full">
+                  <option value="report">รายงานวิจัย</option>
+                  <option value="law">กฎหมายหรือประกาศ</option>
+                  <option value="agency">เอกสารหน่วยงาน</option>
+                  <option value="news">ข่าว</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="upload-bucket" className="mb-1 block text-[11px] font-semibold text-slate-600">
+                  เรื่องที่เกี่ยวกับ
+                </label>
+                <select id="upload-bucket" value={bucket} onChange={(e) => setBucket(e.target.value)} className="f-select w-full">
+                  {Object.entries(TOPIC_LABELS).map(([key, label]) => (
+                    <option key={key} value={key}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="hidden">
+                <input id="upload-source-id" type="text" value={sourceId} readOnly />
+              </div>
+              <div>
+                <label htmlFor="upload-title" className="mb-1 block text-[11px] font-semibold text-slate-600">
+                  ชื่อเรื่อง (ไม่บังคับ)
+                </label>
+                <input id="upload-title" type="text" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="ใช้ชื่อไฟล์หากเว้นว่าง" className="f-input" />
+              </div>
+              <div>
+                <label htmlFor="upload-owner" className="mb-1 block text-[11px] font-semibold text-slate-600">
+                  เจ้าของข้อมูล (Data Owner)
+                </label>
+                <select id="upload-owner" data-testid="upload-owner-select" value={ownerId} onChange={(e) => setOwnerId(e.target.value)} className="f-select w-full">
+                  <option value="">— ไม่ระบุ —</option>
+                  {owners.map((o) => (
+                    <option key={o.owner_id} value={o.owner_id}>
+                      {o.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <label
+              htmlFor="upload-file-input"
+              className={`flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed border-[#A7D7B9] bg-[#E6F4EA]/30 p-8 text-center transition hover:bg-[#E6F4EA]/60 ${
+                canWrite ? "" : "pointer-events-none opacity-50"
+              }`}
+            >
+              <UploadCloud className="h-10 w-10 text-[#107C41]" />
+              <span className="mt-2 text-[14px] font-semibold text-slate-900">คลิกเพื่อเลือกไฟล์ หรือลากไฟล์มาวางที่นี่</span>
+              <span className="mt-1 text-xs text-slate-500">PDF · DOCX · HTML · TXT · MD · CSV · PNG/JPG (OCR ไทย/อังกฤษ) · ZIP · สูงสุด 50 MB</span>
+              <div className="mt-2 flex flex-wrap justify-center gap-1">
+                {FORMAT_CHIPS.map((f) => (
+                  <span key={f} className="f-pill border-[#A7D7B9] bg-white font-mono text-[10px] text-[#107C41]">
+                    {f}
+                  </span>
+                ))}
+              </div>
+              <input
+                id="upload-file-input"
+                type="file"
+                multiple
+                data-testid="upload-file-input"
+                className="hidden"
+                onChange={(e) => {
+                  void handleFiles(e.target.files);
+                  e.target.value = "";
+                }}
+              />
+            </label>
+          </div>
+        </section>
+
+        {/* ------------------------------------------------------------ right: Online quick ingest */}
+        <section className="f-card overflow-hidden" data-testid="upload-online-card">
+          <div className="flex items-center justify-between border-b border-line bg-[#EBF3FC]/60 px-4 py-2.5">
+            <h3 className="text-[14px] font-semibold text-[#0F6CBD]">ส่งข้อความหรือลิงก์เพิ่ม (ไม่ใช่ไฟล์)</h3>
+            <OriginBadge origin="online" />
+          </div>
+          <div className="space-y-4 p-4">
+            <div>
+              <div className="f-section-title mb-1.5">ตัวอย่างลิงก์ข่าวจริง (คลิกเพื่อใส่ช่อง URL)</div>
+              <div className="flex flex-wrap gap-1.5" data-testid="preset-url-pills">
+                {PRESET_NEWS_URLS.map((p) => (
+                  <span key={p.url} className="inline-flex items-center overflow-hidden rounded-full border border-[#B4D6FA] bg-white text-[11px] font-semibold text-[#0F6CBD]">
+                    <button
+                      type="button"
+                      disabled={!canWrite}
+                      onClick={() => setManualUrl((cur) => (cur.trim() ? `${cur.trim()}, ${p.url}` : p.url))}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 hover:bg-[#EBF3FC] disabled:opacity-50"
+                    >
+                      <Globe className="h-3 w-3" /> {p.label}
+                    </button>
+                    <a href={p.url} target="_blank" rel="noopener noreferrer" className="border-l border-[#B4D6FA] px-1.5 py-1 hover:bg-[#EBF3FC]" aria-label={`เปิด ${p.label}`}>
+                      <ExternalLink className="h-3 w-3" />
+                    </a>
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <h4 className="text-[13px] font-semibold text-slate-800">ข้อความจากกลุ่มข่าว</h4>
+              <form onSubmit={(e) => void handleLineWebhook(e)} className="grid gap-2 md:grid-cols-5">
+                <select aria-label="LINE Group" value={lineGroup} onChange={(e) => setLineGroup(e.target.value)} disabled={!canWrite} className="f-select">
+                  <option value="Cybercrime-HR">Cybercrime-HR</option>
+                  <option value="AI-HR">AI-HR</option>
+                  <option value="กลุ่มข่าวกรอง">กลุ่มข่าวกรอง</option>
+                </select>
+                <input
+                  type="text"
+                  data-testid="line-webhook-text"
+                  value={lineText}
+                  onChange={(e) => setLineText(e.target.value)}
+                  disabled={!canWrite}
+                  placeholder="ข้อความข่าวด่วนจากกลุ่ม LINE (เช่น ดศ. เร่งตั้งศูนย์รับมือ Deepfake)"
+                  className="f-input md:col-span-3"
+                />
+                <button
+                  type="submit"
+                  disabled={!canWrite}
+                  data-testid="line-webhook-submit"
+                  className="inline-flex items-center justify-center gap-2 rounded-md bg-[#107C41] px-3 py-1.5 text-[13px] font-semibold text-white hover:bg-[#0B5A2F] disabled:opacity-40"
+                >
+                  ส่งข้อความ
+                </button>
+              </form>
+            </div>
+
+            <div className="space-y-2">
+              <h4 className="text-[13px] font-semibold text-slate-800">วางข่าวหรือลิงก์เอง</h4>
+              <form onSubmit={(e) => void handleManualIngest(e)} className="grid gap-2 md:grid-cols-6">
+                <select aria-label="Manual Channel Type" data-testid="manual-ingest-type" value={manualType} onChange={(e) => setManualType(e.target.value)} disabled={!canWrite} className="f-select">
+                  <option value="news">ข่าว</option>
+                  <option value="agency">หน่วยงาน</option>
+                  <option value="law">กฎหมาย</option>
+                  <option value="report">รายงาน</option>
+                </select>
+                <select aria-label="Manual Channel Bucket" value={manualBucket} onChange={(e) => setManualBucket(e.target.value)} disabled={!canWrite} className="f-select">
+                  {Object.entries(TOPIC_LABELS).map(([key, label]) => (
+                    <option key={key} value={key}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  data-testid="manual-ingest-title"
+                  value={manualTitle}
+                  onChange={(e) => setManualTitle(e.target.value)}
+                  disabled={!canWrite}
+                  placeholder="หัวข้อข่าว / ชื่อประกาศ"
+                  className="f-input md:col-span-4"
+                />
+                <input
+                  type="text"
+                  data-testid="manual-ingest-url"
+                  value={manualUrl}
+                  onChange={(e) => setManualUrl(e.target.value)}
+                  disabled={!canWrite}
+                  placeholder="URL (https://...) หรือคั่นด้วย ,"
+                  className="f-input md:col-span-6"
+                />
+                <textarea
+                  rows={3}
+                  data-testid="manual-ingest-body"
+                  value={manualBody}
+                  onChange={(e) => setManualBody(e.target.value)}
+                  disabled={!canWrite}
+                  placeholder="วางข้อความข่าว / มาตรากฎหมาย (หากเว้นว่างจะดึงจาก URL ด้านบน)"
+                  className="f-input md:col-span-6"
+                />
+                <button
+                  type="submit"
+                  disabled={!canWrite}
+                  data-testid="manual-ingest-submit"
+                  className="f-btn-primary md:col-span-6"
+                >
+                  <Send className="h-4 w-4" /> ส่งข้อความนี้
+                </button>
+              </form>
+            </div>
+          </div>
+        </section>
       </div>
-
-      {/* Dropzone */}
-      <label
-        htmlFor="upload-file-input"
-        className={`flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-blue-300 bg-blue-50/40 p-10 text-center transition hover:bg-blue-50 ${
-          canWrite ? "" : "pointer-events-none opacity-50"
-        }`}
-      >
-        <UploadCloud className="h-12 w-12 text-blue-600" />
-        <span className="mt-3 text-base font-semibold text-slate-900">
-          คลิกเพื่อเลือกไฟล์ หรือลากไฟล์มาวางที่นี่
-        </span>
-        <span className="mt-1 text-xs text-slate-500">
-          PDF · DOCX · HTML · TXT · MD · CSV · PNG/JPG (OCR ไทย/อังกฤษ) · ZIP · สูงสุด 50 MB
-        </span>
-        <input
-          id="upload-file-input"
-          type="file"
-          multiple
-          data-testid="upload-file-input"
-          className="hidden"
-          onChange={(e) => {
-            void handleFiles(e.target.files);
-            e.target.value = "";
-          }}
-        />
-      </label>
-
-      <details className="rounded-xl border border-slate-200 bg-white p-5">
-        <summary className="cursor-pointer text-sm font-medium text-slate-700">ส่งข้อความหรือลิงก์เพิ่ม (ไม่ใช่ไฟล์)</summary>
-        <div className="mt-4 space-y-4">
-        <h3 className="text-sm font-semibold text-slate-800">ข้อความจากกลุ่มข่าว</h3>
-        <form onSubmit={(e) => void handleLineWebhook(e)} className="grid gap-3 md:grid-cols-5">
-          <select
-            aria-label="LINE Group"
-            value={lineGroup}
-            onChange={(e) => setLineGroup(e.target.value)}
-            disabled={!canWrite}
-            className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-          >
-            <option value="Cybercrime-HR">Cybercrime-HR</option>
-            <option value="AI-HR">AI-HR</option>
-            <option value="กลุ่มข่าวกรอง">กลุ่มข่าวกรอง</option>
-          </select>
-          <input
-            type="text"
-            data-testid="line-webhook-text"
-            value={lineText}
-            onChange={(e) => setLineText(e.target.value)}
-            disabled={!canWrite}
-            placeholder="ข้อความข่าวด่วนจากกลุ่ม LINE (เช่น ดศ. เร่งตั้งศูนย์รับมือ Deepfake)"
-            className="rounded-lg border border-slate-300 px-3 py-2 text-sm md:col-span-3"
-          />
-          <button
-            type="submit"
-            disabled={!canWrite}
-            data-testid="line-webhook-submit"
-            className="inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-40"
-          >
-            ส่งข้อความ
-          </button>
-        </form>
-        <h3 className="text-sm font-semibold text-slate-800">วางข่าวหรือลิงก์เอง</h3>
-        <form onSubmit={(e) => void handleManualIngest(e)} className="grid gap-3 md:grid-cols-6">
-          <select
-            aria-label="Manual Channel Type"
-            data-testid="manual-ingest-type"
-            value={manualType}
-            onChange={(e) => setManualType(e.target.value)}
-            disabled={!canWrite}
-            className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-          >
-            <option value="news">ข่าว</option>
-            <option value="agency">หน่วยงาน</option>
-            <option value="law">กฎหมาย</option>
-            <option value="report">รายงาน</option>
-          </select>
-          <select
-            aria-label="Manual Channel Bucket"
-            value={manualBucket}
-            onChange={(e) => setManualBucket(e.target.value)}
-            disabled={!canWrite}
-            className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-          >
-            {Object.entries(TOPIC_LABELS).map(([key, label]) => (
-              <option key={key} value={key}>
-                {label}
-              </option>
-            ))}
-          </select>
-          <input
-            type="text"
-            data-testid="manual-ingest-title"
-            value={manualTitle}
-            onChange={(e) => setManualTitle(e.target.value)}
-            disabled={!canWrite}
-            placeholder="หัวข้อข่าว / ชื่อประกาศ"
-            className="rounded-lg border border-slate-300 px-3 py-2 text-sm md:col-span-2"
-          />
-          <input
-            type="text"
-            value={manualUrl}
-            onChange={(e) => setManualUrl(e.target.value)}
-            disabled={!canWrite}
-            placeholder="URL (https://...) หรือคั่นด้วย ,"
-            className="rounded-lg border border-slate-300 px-3 py-2 text-sm md:col-span-2"
-          />
-          <textarea
-            rows={2}
-            data-testid="manual-ingest-body"
-            value={manualBody}
-            onChange={(e) => setManualBody(e.target.value)}
-            disabled={!canWrite}
-            placeholder="วางข้อความข่าว / มาตรากฎหมาย (หากเว้นว่างจะดึงจาก URL ด้านบน)"
-            className="rounded-lg border border-slate-300 px-3 py-2 text-sm md:col-span-5"
-          />
-          <button
-            type="submit"
-            disabled={!canWrite}
-            data-testid="manual-ingest-submit"
-            className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-40"
-          >
-            <Send className="h-4 w-4" /> ส่งข้อความนี้
-          </button>
-        </form>
-        </div>
-      </details>
 
       {/* Per-file status list */}
-      <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-        <h3 className="mb-3 flex items-center gap-2 text-base font-semibold text-slate-900">
-          <FileUp className="h-4 w-4 text-blue-600" />
+      <div className="f-card-pad">
+        <h3 className="mb-3 flex items-center gap-2 text-[14px] font-semibold text-slate-900">
+          <FileUp className="h-4 w-4 text-[#0F6CBD]" />
           รายการไฟล์ที่อัปโหลดในเซสชันนี้
         </h3>
-        <div className="space-y-2.5" data-testid="upload-status-list">
+        <div className="space-y-2" data-testid="upload-status-list">
           {items.map((it) => (
             <div
               key={it.id}
               data-testid={`upload-item-${it.filename}`}
-              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-100 bg-slate-50 px-4 py-3 text-sm"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-line bg-[#FAFBFD] px-4 py-2.5 text-sm"
             >
               <div>
                 <div className="font-medium text-slate-900">{it.filename}</div>
                 <div className="text-xs text-slate-500">{(it.size / 1024).toFixed(1)} KB</div>
-                {it.error && <div className="mt-1 text-xs text-rose-600">{it.error}</div>}
+                {it.error && <div className="mt-1 text-xs text-[#C50F1F]">{it.error}</div>}
               </div>
               <span className={`rounded-full px-3 py-1 text-xs font-semibold ${jobStateBadgeClass(it.state)}`}>
                 <span className="sr-only">{it.state}</span>

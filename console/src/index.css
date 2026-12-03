@@ -2,6 +2,125 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --foundry-canvas: #f5f6f8;
+  --foundry-rail: #fafbfd;
+  --foundry-line: #e1e4e8;
+  --foundry-accent: #0f6cbd;
+  --foundry-accent-hover: #115ea3;
+  --foundry-accent-soft: #ebf3fc;
+}
+
+html,
 body {
-  font-family: "Noto Sans Thai", "Noto Sans", "Garuda", "Loma", Inter, system-ui, sans-serif;
+  background: var(--foundry-canvas);
+}
+
+body {
+  font-family: "Segoe UI Variable", "Segoe UI", "Noto Sans Thai", system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+
+code,
+pre,
+kbd,
+.font-mono {
+  font-family: "Cascadia Code", "JetBrains Mono", ui-monospace, monospace;
+}
+
+/* Foundry scrollbar */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #c4c9d0 transparent;
+}
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  background: #c4c9d0;
+  border-radius: 8px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: #9aa1ab;
+  background-clip: content-box;
+  border: 2px solid transparent;
+}
+
+/* Subtle Fluent focus ring */
+:focus {
+  outline: none;
+}
+:focus-visible {
+  outline: 2px solid var(--foundry-accent);
+  outline-offset: 1px;
+  border-radius: 4px;
+}
+input:focus,
+select:focus,
+textarea:focus {
+  border-color: var(--foundry-accent) !important;
+  box-shadow: 0 0 0 1px var(--foundry-accent);
+}
+
+::selection {
+  background: #cfe3f8;
+}
+
+.tnum {
+  font-variant-numeric: tabular-nums;
+}
+
+@layer components {
+  .f-card {
+    @apply rounded-lg border border-line bg-white shadow-card;
+  }
+  .f-card-pad {
+    @apply rounded-lg border border-line bg-white p-4 shadow-card;
+  }
+  .f-title {
+    @apply text-[20px] font-semibold leading-tight text-slate-900;
+  }
+  .f-subtitle {
+    @apply text-[13px] text-slate-500;
+  }
+  .f-section-title {
+    @apply text-[11px] font-semibold uppercase tracking-wide text-slate-500;
+  }
+  .f-input {
+    @apply w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-[13px] text-slate-900 placeholder:text-slate-400 disabled:bg-slate-100 disabled:text-slate-400;
+  }
+  .f-select {
+    @apply rounded-md border border-slate-300 bg-white px-2 py-1.5 text-[13px] text-slate-900 disabled:bg-slate-100 disabled:text-slate-400;
+  }
+  .f-btn {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-[13px] font-medium text-slate-800 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .f-btn-primary {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-md border border-[#0F6CBD] bg-[#0F6CBD] px-3 py-1.5 text-[13px] font-semibold text-white hover:border-[#115EA3] hover:bg-[#115EA3] disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .f-btn-sm {
+    @apply px-2 py-1 text-xs;
+  }
+  .f-tab {
+    @apply inline-flex items-center gap-1.5 border-b-2 border-transparent px-3 py-2 text-[13px] font-medium text-slate-600 hover:text-slate-900;
+  }
+  .f-tab-active {
+    @apply border-[#0F6CBD] text-[#0F6CBD];
+  }
+  .f-th {
+    @apply bg-[#FAFBFD] px-3 py-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500;
+  }
+  .f-td {
+    @apply px-3 py-2 align-top text-[13px] text-slate-800;
+  }
+  .f-pill {
+    @apply inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold leading-tight;
+  }
 }

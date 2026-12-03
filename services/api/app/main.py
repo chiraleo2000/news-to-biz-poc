@@ -25,7 +25,19 @@ from n2b_shared.queue import (
 from n2b_shared.retrieval import backfill_internal_index
 from n2b_shared.storage import ensure_buckets
 
-from .routers import admin, auth_router, health, ingest, internal_db, jobs, pipeline, sibling, tools
+from .routers import (
+    admin,
+    auth_router,
+    data_management,
+    health,
+    ingest,
+    intelligence,
+    internal_db,
+    jobs,
+    pipeline,
+    sibling,
+    tools,
+)
 from .seed import seed_defaults
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -99,3 +111,5 @@ app.include_router(internal_db.router)
 app.include_router(pipeline.router)
 app.include_router(jobs.router)
 app.include_router(tools.router)
+app.include_router(data_management.router)
+app.include_router(intelligence.router)

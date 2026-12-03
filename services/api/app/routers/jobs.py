@@ -59,11 +59,12 @@ def list_records(
     with get_conn() as conn, conn.cursor() as cur:
         cur.execute(
             """
-                SELECT * FROM raw_records
-                WHERE (%s::text IS NULL OR type = %s::text)
-                  AND (%s::text IS NULL OR bucket = %s::text)
-                  AND (%s::text IS NULL OR source_id = %s::text)
-                ORDER BY observed_at DESC
+                SELECT r.*, o.name AS owner_name
+                FROM raw_records r LEFT JOIN data_owners o ON o.owner_id = r.owner_id
+                WHERE (%s::text IS NULL OR r.type = %s::text)
+                  AND (%s::text IS NULL OR r.bucket = %s::text)
+                  AND (%s::text IS NULL OR r.source_id = %s::text)
+                ORDER BY r.observed_at DESC
                 LIMIT %s
                 """,
             (type, type, bucket, bucket, source_id, source_id, safe_limit),
@@ -74,7 +75,11 @@ def list_records(
 @router.get("/records/{raw_id}", responses={404: {"description": "Raw record not found"}})
 def get_record_detail(raw_id: str, _actor: Annotated[ActorContext, Depends(get_console_actor)]) -> dict[str, Any]:
     with get_conn() as conn, conn.cursor() as cur:
-        cur.execute("SELECT * FROM raw_records WHERE raw_id = %s", (raw_id,))
+        cur.execute(
+            "SELECT r.*, o.name AS owner_name FROM raw_records r "
+            "LEFT JOIN data_owners o ON o.owner_id = r.owner_id WHERE r.raw_id = %s",
+            (raw_id,),
+        )
         record = cur.fetchone()
         if not record:
             raise HTTPException(status_code=404, detail="Raw record not found")

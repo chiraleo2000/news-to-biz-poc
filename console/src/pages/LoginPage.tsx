@@ -88,7 +88,7 @@ export const LoginPage: React.FC<{ onAuthenticated: (user: AuthUser) => void }> 
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-slate-100 via-blue-50 to-slate-100 p-6">
+    <div className="flex min-h-screen items-center justify-center bg-canvas p-6">
       <div className="grid w-full max-w-5xl gap-8 lg:grid-cols-5">
         {/* Left: Brand & Password Form */}
         <div className="rounded-2xl border border-slate-200 bg-white p-8 shadow-sm lg:col-span-2">
@@ -98,7 +98,7 @@ export const LoginPage: React.FC<{ onAuthenticated: (user: AuthUser) => void }> 
             </div>
             <div>
               <h1 className="text-xl font-bold text-slate-900">News-to-Biz</h1>
-              <p className="text-xs text-slate-500">Data Intake & Discovery Pipeline PoC</p>
+              <p className="text-xs text-slate-500">Microsoft Foundry · Data Management Studio</p>
             </div>
           </div>
 
@@ -143,7 +143,7 @@ export const LoginPage: React.FC<{ onAuthenticated: (user: AuthUser) => void }> 
               type="submit"
               disabled={loading}
               data-testid="login-submit-btn"
-              className="flex w-full items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+              className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#0F6CBD] px-4 py-2.5 text-sm font-medium text-white hover:bg-[#115EA3] disabled:opacity-50"
             >
               <Lock className="h-4 w-4" />
               เข้าสู่ระบบ

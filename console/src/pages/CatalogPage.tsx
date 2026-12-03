@@ -93,7 +93,7 @@ export const CatalogPage: React.FC<{ actor: AuthUser }> = ({ actor }) => {
   return (
     <div className="space-y-6">
       <div>
-        <h2 className="text-2xl font-bold text-slate-900">เพิ่มแหล่ง</h2>
+        <h2 className="text-[20px] font-semibold text-slate-900">เพิ่มแหล่ง</h2>
         <p className="text-sm text-slate-500">เลือกเว็บที่ยังไม่ได้เปิดติดตาม แล้วขอให้ผู้ดูแลเปิดใช้</p>
       </div>
       {!isAdmin && (
@@ -110,7 +110,7 @@ export const CatalogPage: React.FC<{ actor: AuthUser }> = ({ actor }) => {
             key={p.id}
             type="button"
             onClick={() => setPipeId(p.id)}
-            className={`rounded-full px-4 py-2 text-sm ${current?.id === p.id ? "bg-slate-900 text-white" : "bg-white ring-1 ring-slate-200"}`}
+            className={`rounded-full px-4 py-2 text-sm ${current?.id === p.id ? "bg-[#0F6CBD] text-white" : "bg-white ring-1 ring-slate-200"}`}
           >
             {p.label}
           </button>
@@ -129,7 +129,7 @@ export const CatalogPage: React.FC<{ actor: AuthUser }> = ({ actor }) => {
                 data-testid="submit-ticket-btn"
                 disabled={!canRequest}
                 onClick={() => void requestItem(current, item)}
-                className="mt-3 rounded-lg bg-slate-900 px-3 py-1.5 text-sm text-white disabled:opacity-40"
+                className="mt-3 rounded-lg bg-[#0F6CBD] px-3 py-1.5 text-sm text-white disabled:opacity-40"
               >
                 ขอติดตามเว็บนี้
               </button>
@@ -152,7 +152,7 @@ export const CatalogPage: React.FC<{ actor: AuthUser }> = ({ actor }) => {
                   type="button"
                   data-testid={`approve-ticket-${r.request_id}`}
                   onClick={() => void decide(r, "approve")}
-                  className="rounded-lg bg-emerald-600 px-3 py-1.5 text-white"
+                  className="rounded-lg bg-[#107C41] px-3 py-1.5 text-white"
                 >
                   เปิดใช้
                 </button>

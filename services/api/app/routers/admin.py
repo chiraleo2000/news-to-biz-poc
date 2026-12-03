@@ -39,7 +39,7 @@ from n2b_shared.queue import (
     get_redis,
 )
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 
 from ..auth import (
     ActorContext,
@@ -49,7 +49,8 @@ from ..auth import (
     require_admin,
     require_user_or_admin,
 )
-from ..catalog_data import load_live_opportunities, load_opportunities, load_source_catalog
+from ..catalog_data import load_live_opportunities, load_opportunities, load_source_catalog, with_reference
+from ..ownership import audit, require_assignable_owner, update_row
 
 CONN_NOT_FOUND = "Connection not found"
 
@@ -68,6 +69,61 @@ class SourceRequestCreate(BaseModel):
 class SourceRequestDecision(BaseModel):
     decision: str  # approve | reject
     conn_id: str = "CONN-GOV"
+
+
+_CONNECTION_SELECT = """
+    SELECT c.conn_id, c.name, c.type, c.provider, c.endpoint, c.seed_urls, c.secret_ref, c.scopes,
+           c.daily_quota, c.status, c.last_tested_at, c.last_test_result, c.created_at, c.updated_at,
+           c.owner_id, c.data_origin, o.name AS owner_name
+    FROM connections c LEFT JOIN data_owners o ON o.owner_id = c.owner_id
+"""
+_SOURCE_SELECT = """
+    SELECT s.*, o.name AS owner_name, o.email AS owner_email,
+           COALESCE(NULLIF(s.config_json->>'url', ''), NULLIF(c.endpoint, '')) AS endpoint,
+           COALESCE(s.last_run_at, rc.last_at) AS last_run_at, COALESCE(rc.n, 0) AS record_count
+    FROM source_configs s
+    LEFT JOIN connections c ON c.conn_id = s.conn_id
+    LEFT JOIN data_owners o ON o.owner_id = s.owner_id
+    LEFT JOIN (
+        SELECT source_id, COUNT(*) AS n, MAX(observed_at) AS last_at FROM raw_records GROUP BY source_id
+    ) rc ON rc.source_id = s.source_id
+"""
+_CRON_FIELDS = 5
+# Lifecycle approvals stay admin-only; a plain user may only pause / resume a source.
+_USER_SOURCE_STATUSES = ("paused", "active")
+_OPPORTUNITY_ENRICHMENT = dict.fromkeys(
+    ("source_url", "raw_title", "channel", "provider", "data_origin", "owner_id", "owner_name"), None
+)
+
+
+class ConnectionPatch(BaseModel):
+    owner_id: str | None = None
+    data_origin: Literal["online", "on_prem"] | None = None
+    daily_quota: int | None = Field(None, ge=1, le=1_000_000)
+
+
+class SourcePatch(BaseModel):
+    owner_id: str | None = None
+    schedule_cron: str | None = None
+    bucket: BucketType | None = None
+    data_origin: Literal["online", "on_prem"] | None = None
+    name: str | None = Field(None, min_length=1)
+    status: Literal["draft", "tested", "approved", "active", "paused", "retired"] | None = None
+
+    @field_validator("schedule_cron")
+    @classmethod
+    def _cron_has_five_fields(cls, v: str | None) -> str | None:
+        v = (v or "").strip()
+        if v and len(v.split()) != _CRON_FIELDS:
+            raise ValueError("schedule_cron must be a 5-field cron expression")
+        return v or None
+
+
+def _patch_changes(sent: dict[str, Any], nullable: tuple[str, ...]) -> dict[str, Any]:
+    changes = {k: v for k, v in sent.items() if v is not None or k in nullable}
+    if not changes:
+        raise HTTPException(status_code=400, detail="Nothing to update")
+    return changes
 
 
 @router.get("/buckets")
@@ -100,7 +156,7 @@ def list_opportunities() -> dict[str, Any]:
         live = load_live_opportunities(limit=50)
     except Exception:
         live = []
-    items = list(live) + list(static.get("items") or [])
+    items = list(live) + [{**_OPPORTUNITY_ENRICHMENT, **with_reference(item)} for item in static.get("items") or []]
     return {
         "items": items,
         "live_count": len(live),
@@ -177,16 +233,33 @@ def reset_pipeline_outputs(
 @router.get("/connections", response_model=list[ConnectionOut])
 def list_connections() -> list[dict[str, Any]]:
     with get_conn() as conn, conn.cursor() as cur:
-        cur.execute(
-            """
-                SELECT conn_id, name, type, provider, endpoint, seed_urls, secret_ref,
-                       scopes, daily_quota, status, last_tested_at, last_test_result,
-                       created_at, updated_at
-                FROM connections
-                ORDER BY created_at ASC
-                """
-        )
+        cur.execute(_CONNECTION_SELECT + " ORDER BY c.created_at ASC")
         return cur.fetchall()
+
+
+@router.patch(
+    "/connections/{conn_id}",
+    response_model=ConnectionOut,
+    responses={400: {"description": "Nothing to update or owner inactive"}, 404: {"description": CONN_NOT_FOUND}},
+)
+def patch_connection(
+    conn_id: str, body: ConnectionPatch, actor: Annotated[ActorContext, Depends(require_user_or_admin)]
+) -> dict[str, Any]:
+    """Assign a data owner / data origin / daily quota to a connector (audited)."""
+    changes = _patch_changes(body.model_dump(exclude_unset=True), ("owner_id",))
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT owner_id, data_origin, daily_quota FROM connections WHERE conn_id = %s", (conn_id,))
+            before = cur.fetchone()
+            if not before:
+                raise HTTPException(status_code=404, detail=CONN_NOT_FOUND)
+            require_assignable_owner(cur, changes.get("owner_id"))
+            update_row(cur, "connections", "conn_id", conn_id, changes)
+            audit(conn, actor, "update_connection", conn_id, {k: before[k] for k in changes}, changes)
+            cur.execute(_CONNECTION_SELECT + " WHERE c.conn_id = %s", (conn_id,))
+            updated = cur.fetchone()
+        conn.commit()
+    return require_row(updated, what="patched connection")
 
 
 @router.post(
@@ -388,8 +461,48 @@ def trigger_collector_run(
 @router.get("/sources", response_model=list[SourceConfigOut])
 def list_sources() -> list[dict[str, Any]]:
     with get_conn() as conn, conn.cursor() as cur:
-        cur.execute("SELECT * FROM source_configs ORDER BY created_at ASC")
+        cur.execute(_SOURCE_SELECT + " ORDER BY s.created_at ASC")
         return cur.fetchall()
+
+
+def _check_source_status_change(actor: ActorContext, before_status: str, new_status: str) -> None:
+    if actor.role == "admin" or new_status == before_status:
+        return
+    resuming = new_status == "active" and before_status == "paused"
+    pausing = new_status == "paused" and before_status == "active"
+    if new_status not in _USER_SOURCE_STATUSES or not (resuming or pausing):
+        raise HTTPException(status_code=403, detail="Only an admin can move a source through its approval lifecycle")
+
+
+@router.patch(
+    "/sources/{source_id}",
+    response_model=SourceConfigOut,
+    responses={
+        400: {"description": "Nothing to update or owner inactive"},
+        403: {"description": "Lifecycle change requires admin"},
+        404: {"description": "Source not found"},
+    },
+)
+def patch_source(
+    source_id: str, body: SourcePatch, actor: Annotated[ActorContext, Depends(require_user_or_admin)]
+) -> dict[str, Any]:
+    """Edit owner, schedule, bucket, data origin, name or status of a source (audited)."""
+    changes = _patch_changes(body.model_dump(exclude_unset=True), ("owner_id", "schedule_cron"))
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT * FROM source_configs WHERE source_id = %s", (source_id,))
+            before = cur.fetchone()
+            if not before:
+                raise HTTPException(status_code=404, detail="Source not found")
+            if "status" in changes:
+                _check_source_status_change(actor, before["status"], changes["status"])
+            require_assignable_owner(cur, changes.get("owner_id"))
+            update_row(cur, "source_configs", "source_id", source_id, changes)
+            audit(conn, actor, "update_source", source_id, {k: before[k] for k in changes}, changes)
+            cur.execute(_SOURCE_SELECT + " WHERE s.source_id = %s", (source_id,))
+            updated = cur.fetchone()
+        conn.commit()
+    return require_row(updated, what="patched source")
 
 
 @router.post(
