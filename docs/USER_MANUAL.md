@@ -246,6 +246,36 @@ On-Premises (PDF / DOCX / HTML / MD / TXT / CSV / PNG / ZIP)
 
 ---
 
+### 3.x การเข้าใช้งานผ่าน HTTPS
+
+ค่าเริ่มต้นของ Stack เป็น HTTP (`http://127.0.0.1:3000`, เครื่อง Live ใช้ `13000`) หากต้องการเปิดผ่าน HTTPS สำหรับ PoC Mockup ให้เปิดบริการ `caddy` (reverse proxy + TLS จาก CA ภายในเครื่อง) ด้วย compose profile `https` — ไม่กระทบบริการอื่นและ HTTP เดิมยังใช้ได้ตามปกติ
+
+```powershell
+# เริ่ม (ต้องให้ console พร้อมใช้งานก่อน)
+docker compose --profile https up -d --no-deps caddy
+# หรือเปิดทั้ง Stack พร้อม HTTPS
+docker compose --profile https up -d
+```
+
+- เปิดเบราว์เซอร์ที่ **`https://localhost:18443`** (หรือ `https://127.0.0.1:18443`) — พอร์ตกำหนดได้ด้วย `N2B_HTTPS_PORT` ใน `.env` (ค่าเริ่มต้น `18443`; ถ้าพอร์ตชนให้เปลี่ยนเป็นค่าอื่นแล้วรันคำสั่งเริ่มซ้ำ)
+- การเรียก API ผ่าน HTTPS ใช้ path เดียวกัน เช่น `https://localhost:18443/api/health` (ผ่าน proxy ของ Console จึงไม่ต้องตั้งค่า CORS เพิ่ม)
+- **ตั้งค่าความเชื่อถือ (ทำครั้งเดียว):** ใบรับรองออกโดย CA ภายในเครื่องของ Caddy (self-signed) หากยังไม่เชื่อถือ เบราว์เซอร์จะแจ้งเตือน "Your connection is not private" ให้รันสคริปต์ด้านล่างเพื่อนำเข้า Root CA เข้า Trusted Root ของ **ผู้ใช้ปัจจุบัน** (ไม่ต้องใช้สิทธิ์ผู้ดูแลระบบ; Windows จะถามยืนยัน 1 ครั้ง) แล้วรีสตาร์ตเบราว์เซอร์ (Firefox ต้องนำเข้าไฟล์ `.crt` เอง)
+
+```powershell
+.\scripts\https_trust_caddy_root.ps1
+```
+
+- หยุด / ลบบริการ HTTPS (ไม่แตะบริการและข้อมูลอื่น):
+
+```powershell
+docker compose --profile https stop caddy      # หยุดชั่วคราว
+docker compose --profile https rm -f caddy     # ลบ container (Root CA ยังอยู่ใน volume caddy_data)
+```
+
+> หมายเหตุ: โหมดนี้ใช้สำหรับเครื่องที่รัน PoC เองเท่านั้น (bind ที่ `127.0.0.1`) — ใบรับรองสาธารณะที่เบราว์เซอร์ทุกเครื่องเชื่อถือต้องมีโดเมนจริงและ ACME (เช่น Let's Encrypt) ซึ่งอยู่นอกขอบเขตของ PoC
+
+---
+
 ## 4. ตัวอย่างการเรียกใช้งาน API จริง (`curl` & PowerShell)
 
 ค่าเริ่มต้นของ Stack: API `http://127.0.0.1:8000`, Console `http://127.0.0.1:3000` — เอกสาร Swagger ที่ `http://127.0.0.1:8000/docs`

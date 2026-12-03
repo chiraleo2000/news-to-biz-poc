@@ -339,6 +339,23 @@ services:
       timeout: 5s
       retries: 15
 
+  # Optional HTTPS front door (local PoC): docker compose --profile https up -d
+  # Caddy terminates TLS with its internal CA and proxies to the console (which proxies /api/ and /s3/).
+  caddy:
+    profiles: ["https"]
+    image: caddy:2-alpine
+    restart: unless-stopped
+    networks: [n2b]
+    ports:
+      - "127.0.0.1:${N2B_HTTPS_PORT:-18443}:443"
+    volumes:
+      - ./deploy/https/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      console:
+        condition: service_healthy
+
   test-backend:
     profiles: ["test"]
     build:
@@ -431,3 +448,5 @@ volumes:
   miniodata:
   neo4jdata:
   sonardata:
+  caddy_data:
+  caddy_config:
