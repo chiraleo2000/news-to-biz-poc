@@ -991,6 +991,24 @@ def _wait_for_stores() -> None:
             time.sleep(2)
 
 
+def _handle_entry(r, st: str, msg_id: str, data: dict[str, Any]) -> None:
+    raw_id = data.get("raw_id")
+    try:
+        _dispatch_step(st, raw_id, data, r)
+    except Exception:
+        logger.exception("Step failure on %s for %s", st, raw_id)
+    xack(r, st, GROUP_ANALYZE, msg_id)
+
+
+def _poll_streams(r, streams: tuple[str, ...], consumer: str, do_reclaim: bool) -> None:
+    """One pass over every stream: take back messages left by dead consumers, then read new ones."""
+    for st in streams:
+        claimed = xautoclaim_json(r, st, GROUP_ANALYZE, consumer, count=5) if do_reclaim else []
+        fresh = xreadgroup_json(r, st, GROUP_ANALYZE, consumer, count=5, block_ms=400)
+        for msg_id, data in claimed + fresh:
+            _handle_entry(r, st, msg_id, data)
+
+
 def main() -> None:
     logger.info("Starting worker-analyze (Step 4-8)...")
     _wait_for_stores()
@@ -1009,17 +1027,7 @@ def main() -> None:
             do_reclaim = now - last_reclaim >= 30.0
             if do_reclaim:
                 last_reclaim = now
-            for st in streams:
-                entries = (
-                    xautoclaim_json(r, st, GROUP_ANALYZE, consumer, count=5) if do_reclaim else []
-                ) + xreadgroup_json(r, st, GROUP_ANALYZE, consumer, count=5, block_ms=400)
-                for msg_id, data in entries:
-                    raw_id = data.get("raw_id")
-                    try:
-                        _dispatch_step(st, raw_id, data, r)
-                    except Exception:
-                        logger.exception("Step failure on %s for %s", st, raw_id)
-                    xack(r, st, GROUP_ANALYZE, msg_id)
+            _poll_streams(r, streams, consumer, do_reclaim)
         except Exception:
             logger.exception("Analyze loop error")
             time.sleep(2)

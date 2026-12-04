@@ -1,6 +1,6 @@
-import React, { useEffect } from "react";
+import React, { useEffect, useLayoutEffect, useRef } from "react";
 import { Loader2, X } from "lucide-react";
-import { NewsCard, REVIEW_WORDS, ReviewState, SOURCE_TONE, thaiDate } from "./api";
+import { GROUP_TONE, NewsCard, REVIEW_WORDS, ReviewState, SOURCE_TONE, thaiDate } from "./api";
 
 export const Page: React.FC<{ title: string; hint?: string; actions?: React.ReactNode; children: React.ReactNode }> = ({
   title,
@@ -47,6 +47,12 @@ export const SourceBadge: React.FC<{ sourceKey: string; label: string }> = ({ so
     {label}
   </span>
 );
+
+export const GroupBadge: React.FC<{ name?: string | null; color?: string | null }> = ({ name, color }) => {
+  if (!name) return null;
+  const tone = GROUP_TONE[color || "slate"] || GROUP_TONE.slate;
+  return <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium ${tone}`}>{name}</span>;
+};
 
 export const ReviewBadge: React.FC<{ state: ReviewState }> = ({ state }) => {
   const word = REVIEW_WORDS[state];
@@ -96,26 +102,43 @@ export const Toast: React.FC<{ text: string | null; onDone: () => void }> = ({ t
 };
 
 export const Drawer: React.FC<{ open: boolean; onClose: () => void; children: React.ReactNode }> = ({ open, onClose, children }) => {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
-  if (!open) return null;
+  const ref = useRef<HTMLDialogElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const handleClose = () => onCloseRef.current();
+    el.addEventListener("close", handleClose);
+    return () => {
+      el.removeEventListener("close", handleClose);
+      if (el.open) el.close();
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    if (open) {
+      if (!el.open) el.showModal();
+    } else if (el.open) {
+      el.close();
+    }
+  }, [open]);
+
   return (
-    <div className="fixed inset-0 z-40 flex justify-end bg-slate-900/30" onClick={onClose}>
+    <dialog ref={ref} className="desk-drawer" aria-label="รายละเอียด" onClick={onClose}>
       <div
         className="relative h-full w-full max-w-2xl overflow-y-auto bg-white shadow-drawer"
         onClick={(e) => e.stopPropagation()}
-        role="dialog"
-        aria-modal="true"
       >
         <button type="button" onClick={onClose} className="absolute right-4 top-4 rounded-md p-1.5 text-slate-500 hover:bg-slate-100" aria-label="ปิด">
           <X className="h-5 w-5" />
         </button>
         {children}
       </div>
-    </div>
+    </dialog>
   );
 };
 
@@ -124,6 +147,7 @@ export const NewsRow: React.FC<{ item: NewsCard; onOpen: () => void; right?: Rea
     <button type="button" onClick={onOpen} className="min-w-0 flex-1 text-left">
       <div className="mb-1 flex flex-wrap items-center gap-2 text-[12px] text-slate-500">
         <SourceBadge sourceKey={item.source_key} label={item.source_label} />
+        {item.group_name && <GroupBadge name={item.group_name} color={item.group_color} />}
         {item.importance === "high" && <span className="rounded-full bg-rose-600 px-2 py-0.5 text-[11px] font-medium text-white">สำคัญ</span>}
         <span>{thaiDate(item.published_at)}</span>
         {(item.agency || item.publisher) && <span>• {item.agency || item.publisher}</span>}

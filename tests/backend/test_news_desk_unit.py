@@ -90,7 +90,7 @@ class _Cur:
     def execute(self, sql, params):
         keys = ("item_id", "instructions_version", "engine", "outcome", "summary", "business_angle",
                 "suggested_category", "suggested_tags", "organisations", "seconds", "problem")
-        self.row = dict(zip(keys, params))
+        self.row = dict(zip(keys, params, strict=True))
 
     def fetchone(self):
         return self.row
@@ -110,10 +110,13 @@ def test_ai_answer_is_cleaned_before_saving(monkeypatch):
         "tags": "['Windows', 'BitLocker']", "organisations": '["Microsoft"]'})
     monkeypatch.setattr(nd, "_engine_name", lambda: "AI ในเครื่อง (ทดสอบ)")
     row = nd.analyze_item(_Cur(), _item(), {"instructions": "บอกโอกาสหรือผลกระทบต่อบริษัท", "version": 1})
-    assert row["outcome"] == "ai" and row["summary"] == "พบช่องโหว่ใหม่ใน Windows"
-    assert row["business_angle"] == "" and row["problem"] == "AI ไม่ได้บอกโอกาสทางธุรกิจ"
+    assert row["outcome"] == "ai"
+    assert row["summary"] == "พบช่องโหว่ใหม่ใน Windows"
+    assert row["business_angle"] == ""
+    assert row["problem"] == "AI ไม่ได้บอกโอกาสทางธุรกิจ"
     assert row["suggested_category"] == "ภัยไซเบอร์"
-    assert row["suggested_tags"] == ["Windows", "BitLocker"] and row["organisations"] == ["Microsoft"]
+    assert row["suggested_tags"] == ["Windows", "BitLocker"]
+    assert row["organisations"] == ["Microsoft"]
 
 
 def test_empty_or_failed_ai_answer_falls_back(monkeypatch):
@@ -123,5 +126,21 @@ def test_empty_or_failed_ai_answer_falls_back(monkeypatch):
     for answer in (None, {"summary": ""}, {"summary": "โอกาสหรือผลกระทบ"}):
         monkeypatch.setattr(llm, "llm_json", lambda system, user, a=answer: a)
         row = nd.analyze_item(_Cur(), _item(), {"instructions": "บอกโอกาสหรือผลกระทบต่อบริษัท", "version": 1})
-        assert row["outcome"] == "basic" and row["summary"]
+        assert row["outcome"] == "basic"
+        assert row["summary"]
         assert row["problem"] == "AI ไม่ตอบหรือตอบไม่ครบ จึงใช้สรุปอย่างง่ายแทน"
+
+
+def test_desk_tokens_text_normalizes_thai_and_skips_missing():
+    text = nd.desk_tokens_text(
+        {
+            "title": "กฎหมายคุ้มครองข้อมูลส่วนบุคคล PDPA",
+            "summary": "บังคับใช้กับระบบ AI และบริการคลาวด์",
+            "tags": ["PDPA", "AI"],
+            "agency": "สำนักงานคณะกรรมการคุ้มครองข้อมูลส่วนบุคคล",
+        }
+    )
+    assert "pdpa" in text.lower()
+    assert "ai" in text.lower()
+    assert len(text) > 10
+

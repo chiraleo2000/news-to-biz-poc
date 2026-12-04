@@ -1,12 +1,12 @@
 import React from "react";
-import { Activity, BookOpen, Bot, CheckSquare, Database, GitBranch, Home, LogOut, Newspaper, Plug, PlusCircle, Star } from "lucide-react";
+import { Activity, BookOpen, Bot, Building2, CheckSquare, Database, GitBranch, Home, KeyRound, Link2, LogOut, Newspaper, Plug, PlusCircle, Star, Users } from "lucide-react";
 import { AuthUser } from "../api";
 
-export type View = "home" | "news" | "topics" | "add" | "review" | "sources" | "ai" | "pipeline" | "guide" | "connectors" | "jobs";
+export type View = "home" | "news" | "topics" | "add" | "urls" | "review" | "sources" | "backoffice" | "mcp_keys" | "users" | "ai" | "pipeline" | "guide" | "connectors" | "jobs";
 
 const ROLE_WORD: Record<string, string> = {
   admin: "ผู้ดูแลระบบ",
-  user: "ผู้ใช้งาน",
+  user: "ผู้ใช้งาน (เจ้าของข้อมูล)",
   reviewer: "ผู้ตรวจข้อมูล",
   viewer: "ผู้ชม (ดูอย่างเดียว)",
 };
@@ -16,9 +16,13 @@ export const NAV: { key: View; label: string; icon: React.ElementType; roles: st
   { key: "news", label: "คลังข่าว", icon: Newspaper, roles: ["viewer", "user", "reviewer", "admin"] },
   { key: "topics", label: "หัวข้อที่ติดตาม", icon: Star, roles: ["user", "reviewer", "admin"] },
   { key: "add", label: "เพิ่มข่าวหรือเอกสาร", icon: PlusCircle, roles: ["user", "reviewer", "admin"] },
+  { key: "urls", label: "แหล่งจากลิงก์", icon: Link2, roles: ["user", "admin"] },
   { key: "review", label: "ตรวจข้อมูล", icon: CheckSquare, roles: ["reviewer", "admin"] },
   { key: "ai", label: "ผลสรุปของ AI", icon: Bot, roles: ["reviewer", "admin"] },
   { key: "sources", label: "แหล่งข่าวและการนำเข้า", icon: Database, roles: ["admin"] },
+  { key: "backoffice", label: "ข้อมูลหลังบ้าน", icon: Building2, roles: ["admin"] },
+  { key: "mcp_keys", label: "กุญแจเชื่อมต่อระบบ", icon: KeyRound, roles: ["admin"] },
+  { key: "users", label: "ผู้ใช้ในระบบ", icon: Users, roles: ["admin"] },
   // ระบบนำเข้าข้อมูลตามแผน PoC (ช่องทาง A-D, Step 1-7, ปลายทาง 4 ฐาน)
   { key: "pipeline", label: "ระบบนำเข้า 4 ช่องทาง", icon: GitBranch, roles: ["admin"] },
   { key: "guide", label: "คู่มือเชื่อมข้อมูล", icon: BookOpen, roles: ["admin"] },
@@ -42,7 +46,7 @@ export const Layout: React.FC<{
           <div className="text-[17px] font-semibold text-slate-900">ห้องข่าว News-to-Biz</div>
           <div className="mt-0.5 text-[12px] text-slate-500">ข่าว นโยบาย และกฎหมาย ในที่เดียว</div>
         </div>
-        <nav className="flex-1 space-y-0.5 px-3">
+        <nav className="flex-1 space-y-0.5 overflow-y-auto px-3">
           {items.map((n) => {
             const Icon = n.icon;
             const active = view === n.key;

@@ -10,7 +10,7 @@ C AI agent (REST / MCP)   │   + provenance          → 5 เทียบก�
 D TinyFish / โอเพนซอร์ส   ┘   + กันซ้ำด้วย hash                                                      └ Obsidian vault (ไฟล์ .md)
 ```
 
-> ส่วนที่ 3 (การค้นพบโอกาส, `data-api` / `mcp-data`) อยู่นอกเกณฑ์ตรวจรับของ PoC นี้ ดูสถานะจริงที่ [`docs/PLAN_COVERAGE.md`](docs/PLAN_COVERAGE.md)
+> ส่วนที่ 3 (การค้นพบโอกาส, `data-api`) อยู่นอกเกณฑ์ตรวจรับของ PoC นี้ ดูสถานะจริงที่ [`docs/PLAN_COVERAGE.md`](docs/PLAN_COVERAGE.md) — สำหรับการเชื่อมต่อแอปส่วนที่ 3 เข้ามาค้นข้อมูลผ่าน Read-Only MCP Gateway (`n2b-mcp` / `/mcp`) ดู [`docs/MCP_CONNECT.md`](docs/MCP_CONNECT.md) และตัวอย่าง [`scripts/mcp_client_example.py`](scripts/mcp_client_example.py)
 
 ## ภาพผลลัพธ์
 

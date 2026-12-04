@@ -9,12 +9,17 @@ import { TopicsPage } from "./desk/pages/Topics";
 import { AddNewsPage } from "./desk/pages/AddNews";
 import { ReviewPage } from "./desk/pages/Review";
 import { SourcesPage } from "./desk/pages/Sources";
+import { BackofficePage } from "./desk/pages/Backoffice";
+import { McpKeysPage } from "./desk/pages/McpKeys";
 import { AiQualityPage } from "./desk/pages/AiQuality";
 import { LoginPage } from "./pages/LoginPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { GuidePage } from "./pages/GuidePage";
 import { ConnectorsPage, ConnectorTab } from "./pages/ConnectorsPage";
 import { JobsPage } from "./pages/JobsPage";
+
+/** Where each button on the pipeline dashboard leads; anything else goes to the dashboard itself. */
+const PIPELINE_TARGETS: Partial<Record<string, View>> = { guide: "guide", jobs: "jobs", connectors: "connectors" };
 
 export default function App() {
   const [user, setUser] = useState<AuthUser | null>(() => getStoredSession()?.user ?? null);
@@ -72,12 +77,14 @@ export default function App() {
       {view === "home" && <HomePage user={user} onView={go} onToast={onToast} />}
       {view === "news" && <NewsPage key={filterKey} user={user} initial={filters} onToast={onToast} />}
       {view === "topics" && <TopicsPage user={user} onView={go} onToast={onToast} />}
-      {view === "add" && <AddNewsPage user={user} onToast={onToast} onOpenNews={() => go("news", { source: "manual" })} />}
+      {view === "add" && <AddNewsPage user={user} onToast={onToast} onOpenNews={(groupId) => go("news", groupId ? { groupId } : { source: "manual" })} />}
       {view === "review" && <ReviewPage user={user} onToast={onToast} onCount={setWaiting} />}
       {view === "sources" && <SourcesPage user={user} onToast={onToast} />}
+      {view === "backoffice" && <BackofficePage user={user} onToast={onToast} />}
+      {view === "mcp_keys" && <McpKeysPage user={user} onToast={onToast} />}
       {view === "ai" && <AiQualityPage user={user} onToast={onToast} />}
       {view === "pipeline" && (
-        <DashboardPage actor={user} onNav={(k) => go(k === "guide" ? "guide" : k === "jobs" ? "jobs" : k === "connectors" ? "connectors" : "pipeline")} />
+        <DashboardPage actor={user} onNav={(k) => go(PIPELINE_TARGETS[k] ?? "pipeline")} />
       )}
       {view === "guide" && (
         <GuidePage

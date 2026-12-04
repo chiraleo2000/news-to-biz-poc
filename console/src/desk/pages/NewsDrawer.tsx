@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Bot, EyeOff, ExternalLink, FileText, Flag, Star } from "lucide-react";
 import { AuthUser } from "../../api";
 import { NewsDetail, desk, openFile, thaiDate, attempt } from "../api";
-import { Drawer, ErrorNote, Loading, ReviewBadge, SourceBadge, Tag } from "../ui";
+import { Drawer, ErrorNote, GroupBadge, Loading, ReviewBadge, SourceBadge, Tag } from "../ui";
 
 const ACTION_WORDS: Record<string, string> = {
   ask: "ขอให้ตรวจ",
@@ -68,6 +68,9 @@ export const NewsDrawer: React.FC<{
     }
   };
 
+  const aiIdleLabel = item?.ai ? "สรุปใหม่" : "ให้ AI สรุป";
+  const aiButtonLabel = busy ? "กำลังสรุป…" : aiIdleLabel;
+
   return (
     <Drawer open={!!itemId} onClose={onClose}>
       {!item && !error && <div className="px-6"><Loading /></div>}
@@ -76,8 +79,8 @@ export const NewsDrawer: React.FC<{
         <div className="px-6 pb-10">
           <div className="mb-2 flex flex-wrap items-center gap-2 pr-8 text-[13px] text-slate-500">
             <SourceBadge sourceKey={item.source_key} label={item.source_label} />
+            {item.group_name && <GroupBadge name={item.group_name} color={item.group_color} />}
             <span>{thaiDate(item.published_at)}</span>
-            <span>• {item.category}</span>
             <ReviewBadge state={item.review_status} />
           </div>
           <h2 className="text-[20px] font-semibold leading-snug text-slate-900">{item.title}</h2>
@@ -154,7 +157,7 @@ export const NewsDrawer: React.FC<{
                 <div className="flex items-center gap-2">
                   {busy && <span className="text-[12px] text-slate-500">AI กำลังอ่านข่าว อาจใช้เวลา 1-2 นาที</span>}
                   <button type="button" className="f-btn f-btn-sm" disabled={busy} onClick={() => void runAi()}>
-                    {busy ? "กำลังสรุป…" : item.ai ? "สรุปใหม่" : "ให้ AI สรุป"}
+                    {aiButtonLabel}
                   </button>
                 </div>
               )}
@@ -195,8 +198,8 @@ export const NewsDrawer: React.FC<{
             <section className="mt-6">
               <div className="text-[13px] font-semibold text-slate-800">ประวัติการตรวจ</div>
               <ul className="mt-2 space-y-2">
-                {item.history.map((h, i) => (
-                  <li key={i} className="text-[13px] text-slate-600">
+                {item.history.map((h) => (
+                  <li key={`${h.created_at}-${h.action}-${h.actor}`} className="text-[13px] text-slate-600">
                     <span className="text-slate-900">{ACTION_WORDS[h.action] || h.action}</span> โดย {h.actor} • {thaiDate(h.created_at, true)}
                     {h.note && <div className="text-slate-500">“{h.note}”</div>}
                     {Object.keys(h.changes || {}).length > 0 && (

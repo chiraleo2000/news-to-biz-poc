@@ -20,8 +20,8 @@ const problems: string[] = [];
 
 const shot = async (page: Page, name: string, fullPage = false) => {
   await page.getByText("กำลังโหลด").first().waitFor({ state: "hidden", timeout: 15000 }).catch(() => undefined);
-  await page.waitForTimeout(400);
-  await page.screenshot({ path: path.join(SHOTS, `${name}.png`), fullPage });
+  await page.evaluate(() => document.fonts.ready);
+  await page.screenshot({ path: path.join(SHOTS, `${name}.png`), fullPage, animations: "disabled", caret: "hide" });
 };
 
 /** Checks the parts of the screen we write ourselves (menu, headings, hints, buttons); news text is left alone. */
@@ -136,6 +136,13 @@ test("user finds, filters, stars and follows news", async ({ page }) => {
   await expect(drawer).toHaveCount(0);
 
   await go(page, "หัวข้อที่ติดตาม");
+  // Create a custom group inline while adding a topic, and confirm the primary button fits cleanly
+  await expect(page.getByRole("button", { name: "บันทึกหัวข้อ" })).toBeInViewport();
+  await page.getByTestId("topic-group-new-btn").click();
+  await page.getByTestId("topic-group-new-input").fill(`กลุ่มทดสอบ ${RUN}`);
+  await page.getByTestId("topic-group-new-input").press("Enter");
+  await expect(page.getByText(`สร้างกลุ่ม "กลุ่มทดสอบ ${RUN}" แล้ว`).first()).toBeVisible();
+
   await page.locator("main form input").first().fill(`ภัยหลอกลงทุน ${RUN}`);
   await page.locator("main form textarea").first().fill("หลอกลงทุน, แชร์ลูกโซ่");
   await page.getByRole("button", { name: "บันทึกหัวข้อ" }).click();
@@ -147,6 +154,10 @@ test("user finds, filters, stars and follows news", async ({ page }) => {
     .filter({ hasText: `ภัยหลอกลงทุน ${RUN}` })
     .filter({ has: page.getByRole("button", { name: "ดูข่าว" }) })
     .last();
+  await expect(topicCard).toContainText(`กลุ่มทดสอบ ${RUN}`);
+  const groupSelectInCard = topicCard.locator("select").first();
+  const selectedText = await groupSelectInCard.locator("option:checked").innerText();
+  expect(selectedText).toBe(`กลุ่มทดสอบ ${RUN}`);
   await topicCard.getByRole("button", { name: "ดูข่าว" }).click();
   await expect(page.locator("main h1")).toContainText("คลังข่าว");
   await expect(page.getByText(`ในหัวข้อ “ภัยหลอกลงทุน ${RUN}”`).first()).toBeVisible();
@@ -154,12 +165,24 @@ test("user finds, filters, stars and follows news", async ({ page }) => {
   await shot(page, "06-user-topic-news");
 
   await go(page, "เพิ่มข่าวหรือเอกสาร");
+  await expect(page.getByRole("button", { name: "เพิ่มเข้าคลังข่าว" })).toBeInViewport();
   await page.locator("main form input").first().fill(`ข่าวทดลองเพิ่มเอง ${RUN}`);
   await page.locator("main form textarea").fill("หน่วยงานภาครัฐเปิดรับข้อเสนอระบบคลาวด์กลางสำหรับบริการประชาชน ".repeat(4));
+  const customOpt = page.getByTestId("add-news-group-dropdown").locator("option", { hasText: `กลุ่มทดสอบ ${RUN}` });
+  const customVal = await customOpt.getAttribute("value");
+  if (customVal) await page.getByTestId("add-news-group-dropdown").selectOption(customVal);
   await page.getByRole("button", { name: "เพิ่มเข้าคลังข่าว" }).click();
   await expect(page.getByText(/เพิ่มข่าวแล้ว|มีข่าวนี้อยู่แล้ว/).first()).toBeVisible();
   await checkWording(page, "user/add");
   await shot(page, "07-user-add");
+  // Filter news by the newly created group chip
+  await page.getByRole("button", { name: "ไปที่คลังข่าว" }).click();
+  await expect(page.locator("main h1")).toContainText("คลังข่าว");
+  await expect(page.getByText(`ในกลุ่ม “กลุ่มทดสอบ ${RUN}”`).first()).toBeVisible();
+  await expect(page.getByText(`ข่าวทดลองเพิ่มเอง ${RUN}`).first()).toBeVisible();
+  await shot(page, "08-user-news-group-filter");
+
+  await go(page, "เพิ่มข่าวหรือเอกสาร");
   // a second item so the reviewer scenario can confirm one and correct the other without touching real news
   await page.locator("main form input").first().fill(`ข่าวทดลองเพิ่มเอง ${RUN} ชิ้นที่สอง`);
   await page.locator("main form textarea").fill("กระทรวงดิจิทัลเปิดรับฟังความเห็นแนวปฏิบัติการใช้ปัญญาประดิษฐ์ในหน่วยงานรัฐ ".repeat(4));
@@ -274,8 +297,47 @@ test("admin opens the ingestion console from the plan (4 channels, steps 1-7, 4 
   await open("สถานะงาน", "53-admin-jobs", /งาน|สถานะ/);
 });
 
-test("tidy: reject the news and drop the topics this run added", async ({ request }) => {
-  // rejected items and removed topics disappear from every list, so the demo keeps only real data
+test("admin creates, views, and revokes a Part 2.6 MCP access key", async ({ page }) => {
+  await login(page, "admin");
+  await go(page, "กุญแจเชื่อมต่อระบบ");
+  await expect(page.getByText("ที่อยู่สำหรับเชื่อมต่อ")).toBeVisible();
+  await checkWording(page, "admin/mcp-keys");
+
+  const keyName = `e2e-key-${RUN}`;
+  await page.getByTestId("mcp-key-name-input").fill(keyName);
+  await page.getByTestId("mcp-create-key-btn").click();
+  await expect(page.getByTestId("mcp-created-key-banner")).toBeVisible({ timeout: 20000 });
+  await expect(page.getByTestId("mcp-raw-key-once")).toContainText(/^n2b_ro_/);
+  await shot(page, "15-admin-mcp-keys", true);
+
+  const row = page.locator("main div").filter({ hasText: keyName }).filter({ has: page.getByRole("button", { name: "ยกเลิกกุญแจ" }) }).first();
+  await row.getByRole("button", { name: "ยกเลิกกุญแจ" }).click();
+  await expect(page.getByText("ยกเลิกกุญแจแล้ว").first()).toBeVisible();
+});
+
+test("admin manages backoffice groups and subjects", async ({ page }) => {
+  await login(page, "admin");
+  await go(page, "ข้อมูลหลังบ้าน");
+  await expect(page.getByTestId("backoffice-group-chips")).toContainText("พาร์ทเนอร์");
+  await expect(page.getByTestId("backoffice-group-chips")).toContainText("หน่วยงานรัฐ");
+  await expect(page.getByTestId("backoffice-submit-btn")).toBeInViewport();
+  await checkWording(page, "admin/backoffice");
+
+  await page.getByTestId("backoffice-group-new-btn").click();
+  await page.getByTestId("backoffice-group-new-input").fill(`กลุ่มหลังบ้าน ${RUN}`);
+  await page.getByTestId("backoffice-group-new-input").press("Enter");
+  await expect(page.getByText(`สร้างกลุ่ม "กลุ่มหลังบ้าน ${RUN}" แล้ว`).first()).toBeVisible();
+
+  await page.getByTestId("backoffice-name-input").fill(`หน่วยงานทดสอบ ${RUN}`);
+  await page.getByTestId("backoffice-detail-input").fill("ทดสอบจัดกลุ่มข้อมูลหลังบ้าน");
+  await page.getByTestId("backoffice-submit-btn").click();
+  await expect(page.getByText("เพิ่มข้อมูลหลังบ้านแล้ว").first()).toBeVisible();
+  await expect(page.getByText(`หน่วยงานทดสอบ ${RUN}`).first()).toBeVisible();
+  await shot(page, "16-admin-backoffice", true);
+});
+
+test("tidy: reject the news and drop the topics, groups and backoffice subjects this run added", async ({ request }) => {
+  // rejected items and removed topics/groups disappear from every list, so the demo keeps only real data
   const login = async (role: string) => {
     const res = await request.post("/api/v1/auth/demo-login", { data: { role } });
     expect(res.ok()).toBeTruthy();
@@ -293,6 +355,19 @@ test("tidy: reject the news and drop the topics this run added", async ({ reques
   const user = await login("user");
   for (const topic of await (await request.get("/api/v1/desk/topics", { headers: user })).json()) {
     if (String(topic.name ?? "").includes(RUN)) await request.delete(`/api/v1/desk/topics/${topic.topic_id}`, { headers: user });
+  }
+  const admin = await login("admin");
+  const bo = await (await request.get("/api/v1/desk/backoffice/subjects", { headers: admin })).json();
+  for (const subj of bo.subjects ?? []) {
+    if (String(subj.name ?? "").includes(RUN)) await request.delete(`/api/v1/desk/backoffice/subjects/${subj.subject_id}`, { headers: admin });
+  }
+  for (const scope of ["news", "backoffice"]) {
+    const grps = await (await request.get(`/api/v1/desk/groups?scope=${scope}`, { headers: admin })).json();
+    for (const g of grps) {
+      if (String(g.name ?? "").includes(RUN) && !g.is_default) {
+        await request.delete(`/api/v1/desk/groups/${g.group_id}`, { headers: admin });
+      }
+    }
   }
 });
 

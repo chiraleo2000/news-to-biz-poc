@@ -11,6 +11,14 @@ const VERDICTS: { key: "good" | "needs_fix" | "wrong"; label: string; tone: stri
 ];
 const pct = (n: number, d: number) => (d ? `${Math.round((n * 100) / d)}%` : "—");
 
+function formatLastRunSummary(lastResult?: AiOverview["job"]["last_result"]): string {
+  if (!lastResult) return "";
+  if (lastResult.error) return lastResult.error;
+  const stoppedNote = lastResult.stopped ? " (หยุดก่อนครบ)" : "";
+  const failedNote = lastResult.failed ? ` • ไม่สำเร็จ ${lastResult.failed} ข่าว` : "";
+  return `รอบล่าสุด${stoppedNote}: AI สรุป ${lastResult.ai ?? 0} ข่าว • สรุปอย่างง่าย ${lastResult.basic ?? 0} ข่าว${failedNote}`;
+}
+
 export const AiQualityPage: React.FC<{ user: AuthUser; onToast: (t: string) => void }> = ({ user, onToast }) => {
   const isAdmin = user.role === "admin";
   const [ov, setOv] = useState<AiOverview | null>(null);
@@ -49,6 +57,7 @@ export const AiQualityPage: React.FC<{ user: AuthUser; onToast: (t: string) => v
   const cur = ov?.current;
   const rated = cur ? cur.good + cur.needs_fix + cur.wrong : 0;
   const active = instr.find((i) => i.is_active);
+  const lastRunSummary = formatLastRunSummary(ov?.job?.last_result);
 
   return (
     <Page title="ผลสรุปของ AI" hint="AI อ่านข่าวแล้วสรุปประเด็นและโอกาสทางธุรกิจ ช่วยกันให้คะแนนเพื่อปรับคำสั่งให้ AI ทำได้ดีขึ้น">
@@ -113,12 +122,8 @@ export const AiQualityPage: React.FC<{ user: AuthUser; onToast: (t: string) => v
                 </div>
               </div>
             )}
-            {!ov.job?.running && ov.job?.last_result && (
-              <div className="w-full text-[13px] text-slate-600">
-                {ov.job.last_result.error
-                  ? ov.job.last_result.error
-                  : `รอบล่าสุด${ov.job.last_result.stopped ? " (หยุดก่อนครบ)" : ""}: AI สรุป ${ov.job.last_result.ai ?? 0} ข่าว • สรุปอย่างง่าย ${ov.job.last_result.basic ?? 0} ข่าว${ov.job.last_result.failed ? ` • ไม่สำเร็จ ${ov.job.last_result.failed} ข่าว` : ""}`}
-              </div>
+            {!ov.job?.running && lastRunSummary && (
+              <div className="w-full text-[13px] text-slate-600">{lastRunSummary}</div>
             )}
           </Card>
 
@@ -170,7 +175,7 @@ export const AiQualityPage: React.FC<{ user: AuthUser; onToast: (t: string) => v
             </select>
           </div>
           {!results && <Loading />}
-          {results && results.length === 0 && <Empty title="ไม่มีรายการ" hint={filter === "unrated" ? "ให้คะแนนครบแล้ว" : undefined} />}
+          {results?.length === 0 && <Empty title="ไม่มีรายการ" hint={filter === "unrated" ? "ให้คะแนนครบแล้ว" : undefined} />}
           <div className="space-y-3">
             {results?.map((r) => (
               <Card key={r.result_id} className="p-4">

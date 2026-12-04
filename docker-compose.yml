@@ -202,6 +202,40 @@ services:
       timeout: 5s
       retries: 20
 
+  n2b-mcp:
+    build:
+      context: .
+      dockerfile: services/mcp/Dockerfile
+    restart: unless-stopped
+    networks: [n2b]
+    command: ["python", "-m", "n2b_mcp.query", "--host", "0.0.0.0", "--port", "8102"]
+    environment:
+      POSTGRES_URL: postgresql://${POSTGRES_USER:-n2b}:${POSTGRES_PASSWORD:?set in .env}@postgres:5432/${POSTGRES_DB:-n2b}
+      REDIS_URL: redis://redis:6379/0
+      NEO4J_URI: bolt://neo4j:7687
+      NEO4J_USER: ${NEO4J_USER:-neo4j}
+      NEO4J_PASSWORD: ${NEO4J_PASSWORD:?set in .env}
+      MCP_RATE_LIMIT_PER_MIN: ${MCP_RATE_LIMIT_PER_MIN:-60}
+      MCP_CACHE_TTL_SEC: ${MCP_CACHE_TTL_SEC:-600}
+      MCP_MAX_RESPONSE_BYTES: ${MCP_MAX_RESPONSE_BYTES:-102400}
+      <<: *llm-env
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "127.0.0.1:${N2B_MCP_DATA_PORT:-8102}:8102"
+    depends_on:
+      api:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      neo4j:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8102/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
   worker-ingest:
     build:
       context: .
@@ -344,6 +378,8 @@ services:
     depends_on:
       api:
         condition: service_healthy
+      n2b-mcp:
+        condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/ >/dev/null 2>&1 || exit 1"]
       interval: 5s
@@ -384,6 +420,7 @@ services:
       NEO4J_PASSWORD: ${NEO4J_PASSWORD:?set in .env}
       API_URL: http://api:8000
       MCP_URL: http://mcp-ingest:8101
+      MCP_DATA_URL: http://n2b-mcp:8102
       DEMO_ADMIN_PASSWORD: ${DEMO_ADMIN_PASSWORD:-}
       JWT_SECRET: ${JWT_SECRET:?set in .env}
       # live LM Studio smoke test (test_lmstudio_live.py) skips itself when this server does not answer
@@ -397,6 +434,8 @@ services:
       api:
         condition: service_healthy
       mcp-ingest:
+        condition: service_healthy
+      n2b-mcp:
         condition: service_healthy
       worker-ingest:
         condition: service_healthy

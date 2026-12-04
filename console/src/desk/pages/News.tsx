@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Search, Star } from "lucide-react";
+import { FolderCog, Search, Star } from "lucide-react";
 import { AuthUser } from "../../api";
-import { CATEGORIES, NewsPage as NewsResult, Topic, desk, attempt } from "../api";
+import { DeskGroup, NewsPage as NewsResult, Topic, desk, attempt } from "../api";
+import { GroupManagerPanel } from "../GroupSelect";
 import { Card, Empty, ErrorNote, Loading, NewsRow, Page } from "../ui";
 import { NewsDrawer } from "./NewsDrawer";
 
-const SOURCE_CHIPS: { key: string; label: string }[] = [
+const SOURCE_OPTIONS: { key: string; label: string }[] = [
   { key: "ai", label: "เทคโนโลยีและ AI" },
   { key: "gov", label: "หน่วยงานรัฐ" },
   { key: "police", label: "อาชญากรรม" },
@@ -17,35 +18,43 @@ const SOURCE_CHIPS: { key: string; label: string }[] = [
 export interface NewsFilters {
   topicId?: number;
   source?: string;
+  groupId?: number;
   starred?: boolean;
 }
 
 export const NewsPage: React.FC<{ user: AuthUser; initial?: NewsFilters; onToast: (t: string) => void }> = ({ user, initial, onToast }) => {
   const [q, setQ] = useState("");
   const [typed, setTyped] = useState("");
-  const [sources, setSources] = useState<string[]>(initial?.source ? [initial.source] : []);
-  const [category, setCategory] = useState("");
+  const [source, setSource] = useState(initial?.source || "");
+  const [groupId, setGroupId] = useState<number | undefined>(initial?.groupId);
   const [days, setDays] = useState(0);
   const [importantOnly, setImportantOnly] = useState(false);
   const [starred, setStarred] = useState(!!initial?.starred);
   const [showHidden, setShowHidden] = useState(false);
   const [topicId, setTopicId] = useState<number | undefined>(initial?.topicId);
   const [topics, setTopics] = useState<Topic[]>([]);
+  const [groups, setGroups] = useState<DeskGroup[]>([]);
+  const [manageGroups, setManageGroups] = useState(false);
   const [page, setPage] = useState(1);
   const [data, setData] = useState<NewsResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const canEdit = user.role !== "viewer";
 
+  const loadGroups = useCallback(() => {
+    desk.groups(user, "news").then(setGroups).catch(() => setGroups([]));
+  }, [user]);
+
   useEffect(() => {
+    loadGroups();
     if (canEdit) desk.topics(user).then(setTopics).catch(() => setTopics([]));
-  }, [user, canEdit]);
+  }, [user, canEdit, loadGroups]);
 
   const params = useMemo(
     () => ({
       q,
-      source: sources.join(","),
-      category,
+      source,
+      group_id: groupId,
       days: days || undefined,
       importance: importantOnly ? "high" : "",
       starred,
@@ -54,7 +63,7 @@ export const NewsPage: React.FC<{ user: AuthUser; initial?: NewsFilters; onToast
       page,
       size: 20,
     }),
-    [q, sources, category, days, importantOnly, starred, showHidden, topicId, page]
+    [q, source, groupId, days, importantOnly, starred, showHidden, topicId, page]
   );
 
   const loadSeq = useRef(0);
@@ -72,10 +81,6 @@ export const NewsPage: React.FC<{ user: AuthUser; initial?: NewsFilters; onToast
   }, [user, params]);
   useEffect(load, [load]);
 
-  const toggleSource = (k: string) => {
-    setPage(1);
-    setSources((s) => (s.includes(k) ? s.filter((x) => x !== k) : [...s, k]));
-  };
   const quickStar = (id: string, value: boolean) =>
     attempt(async () => {
       await desk.mark(user, id, { starred: value });
@@ -84,9 +89,34 @@ export const NewsPage: React.FC<{ user: AuthUser; initial?: NewsFilters; onToast
     }, onToast);
   const pages = data ? Math.max(1, Math.ceil(data.total / data.size)) : 1;
   const topicName = topics.find((t) => t.topic_id === topicId)?.name;
+  const activeGroupName = groups.find((g) => g.group_id === groupId)?.name;
 
   return (
-    <Page title="คลังข่าว" hint="ค้นหาและคัดข่าวจากทุกแหล่งในที่เดียว">
+    <Page
+      title="คลังข่าว"
+      hint="ค้นหาและคัดข่าวแยกตามกลุ่มและแหล่งข่าวในที่เดียว"
+      actions={
+        canEdit ? (
+          <button type="button" className="f-btn" onClick={() => setManageGroups((v) => !v)}>
+            <FolderCog className="h-4 w-4" /> จัดการกลุ่ม
+          </button>
+        ) : undefined
+      }
+    >
+      {manageGroups && canEdit && (
+        <GroupManagerPanel
+          user={user}
+          scope="news"
+          groups={groups}
+          onChanged={() => {
+            loadGroups();
+            load();
+          }}
+          onToast={onToast}
+          onClose={() => setManageGroups(false)}
+        />
+      )}
+
       <Card className="p-4">
         <form
           className="flex gap-2"
@@ -102,25 +132,46 @@ export const NewsPage: React.FC<{ user: AuthUser; initial?: NewsFilters; onToast
           </div>
           <button type="submit" className="f-btn-primary !px-4">ค้นหา</button>
         </form>
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          {SOURCE_CHIPS.map((c) => (
-            <button
-              key={c.key}
-              type="button"
-              onClick={() => toggleSource(c.key)}
-              className={`rounded-full border px-3 py-1 text-[13px] ${
-                sources.includes(c.key) ? "border-[#0F6CBD] bg-[#EBF3FC] text-[#0F6CBD]" : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
-              }`}
-            >
-              {c.label}
-              {data?.by_source[c.key] !== undefined && sources.includes(c.key) ? ` (${data.by_source[c.key]})` : ""}
-            </button>
-          ))}
+
+        <div className="mt-3 flex flex-wrap items-center gap-2" data-testid="news-group-chips">
+          <button
+            type="button"
+            onClick={() => {
+              setPage(1);
+              setGroupId(undefined);
+            }}
+            className={`rounded-full border px-3 py-1 text-[13px] ${
+              groupId === undefined ? "border-[#0F6CBD] bg-[#EBF3FC] font-medium text-[#0F6CBD]" : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+            }`}
+          >
+            ทั้งหมด
+          </button>
+          {groups.map((g) => {
+            const active = groupId === g.group_id;
+            const cnt = data?.by_group?.[String(g.group_id)] ?? g.news_count;
+            return (
+              <button
+                key={g.group_id}
+                type="button"
+                data-testid={`group-chip-${g.group_id}`}
+                onClick={() => {
+                  setPage(1);
+                  setGroupId(active ? undefined : g.group_id);
+                }}
+                className={`rounded-full border px-3 py-1 text-[13px] ${
+                  active ? "border-[#0F6CBD] bg-[#EBF3FC] font-medium text-[#0F6CBD]" : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                }`}
+              >
+                {g.name} ({cnt.toLocaleString("th-TH")})
+              </button>
+            );
+          })}
         </div>
+
         <div className="mt-3 flex flex-wrap items-center gap-3 text-[13px] text-slate-700">
-          <select className="f-select" value={category} onChange={(e) => { setPage(1); setCategory(e.target.value); }}>
-            <option value="">ทุกหมวด</option>
-            {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+          <select className="f-select" value={source} onChange={(e) => { setPage(1); setSource(e.target.value); }}>
+            <option value="">ทุกแหล่งข่าว</option>
+            {SOURCE_OPTIONS.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
           </select>
           <select className="f-select" value={days} onChange={(e) => { setPage(1); setDays(Number(e.target.value)); }}>
             <option value={0}>ทุกช่วงเวลา</option>
@@ -141,12 +192,21 @@ export const NewsPage: React.FC<{ user: AuthUser; initial?: NewsFilters; onToast
       </Card>
 
       <div className="mb-2 mt-5 text-[13px] text-slate-600">
-        {data ? <>พบ {data.total.toLocaleString("th-TH")} ข่าว{q && <> สำหรับ “{q}”</>}{topicName && <> ในหัวข้อ “{topicName}”</>}</> : " "}
+        {data ? (
+          <>
+            พบ {data.total.toLocaleString("th-TH")} ข่าว
+            {activeGroupName && <> ในกลุ่ม “{activeGroupName}”</>}
+            {q && <> สำหรับ “{q}”</>}
+            {topicName && <> ในหัวข้อ “{topicName}”</>}
+          </>
+        ) : (
+          " "
+        )}
       </div>
       <ErrorNote text={error} />
       {!data && !error && <Loading />}
-      {data && data.items.length === 0 && <Empty title="ไม่พบข่าวที่ตรงเงื่อนไข" hint="ลองลดตัวกรองหรือเปลี่ยนคำค้น" />}
-      {data && data.items.length > 0 && (
+      {data?.items.length === 0 && <Empty title="ไม่พบข่าวที่ตรงเงื่อนไข" hint="ลองลดตัวกรองหรือเปลี่ยนคำค้น" />}
+      {data?.items.length ? (
         <Card>
           {data.items.map((n) => (
             <NewsRow
@@ -163,7 +223,7 @@ export const NewsPage: React.FC<{ user: AuthUser; initial?: NewsFilters; onToast
             />
           ))}
         </Card>
-      )}
+      ) : null}
       {data && pages > 1 && (
         <div className="mt-4 flex items-center justify-center gap-3 text-[13px]">
           <button type="button" className="f-btn" disabled={page <= 1} onClick={() => setPage(page - 1)}>ก่อนหน้า</button>

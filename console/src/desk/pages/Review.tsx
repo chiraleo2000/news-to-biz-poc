@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { AuthUser } from "../../api";
-import { CATEGORIES, NewsCard, NewsDetail, desk, thaiDate } from "../api";
+import { CATEGORIES, DeskGroup, NewsCard, NewsDetail, desk, thaiDate } from "../api";
 import { Card, Empty, ErrorNote, Loading, Page, SourceBadge } from "../ui";
 
 const TABS: { key: string; label: string }[] = [
@@ -13,9 +13,10 @@ const TABS: { key: string; label: string }[] = [
 export const ReviewPage: React.FC<{ user: AuthUser; onToast: (t: string) => void; onCount: (n: number) => void }> = ({ user, onToast, onCount }) => {
   const [state, setState] = useState("waiting");
   const [list, setList] = useState<NewsCard[] | null>(null);
+  const [groups, setGroups] = useState<DeskGroup[]>([]);
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [current, setCurrent] = useState<NewsDetail | null>(null);
-  const [form, setForm] = useState({ title: "", summary: "", category: "", agency: "", tags: "" });
+  const [form, setForm] = useState({ title: "", summary: "", category: "", group_id: "" as number | "", agency: "", tags: "" });
   const [note, setNote] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -38,11 +39,15 @@ export const ReviewPage: React.FC<{ user: AuthUser; onToast: (t: string) => void
     async (id: string) => {
       const d = await desk.detail(user, id);
       setCurrent(d);
-      setForm({ title: d.title, summary: d.summary, category: d.category, agency: d.agency || "", tags: d.tags.join(", ") });
+      setForm({ title: d.title, summary: d.summary, category: d.category, group_id: d.group_id ?? "", agency: d.agency || "", tags: d.tags.join(", ") });
       setNote("");
     },
     [user]
   );
+
+  useEffect(() => {
+    desk.groups(user, "news").then(setGroups).catch(() => setGroups([]));
+  }, [user]);
 
   useEffect(() => {
     setCurrent(null);
@@ -60,6 +65,7 @@ export const ReviewPage: React.FC<{ user: AuthUser; onToast: (t: string) => void
               title: form.title,
               summary: form.summary,
               category: form.category,
+              ...(form.group_id ? { group_id: Number(form.group_id) } : {}),
               agency: form.agency.trim(),
               tags: form.tags.split(",").map((t) => t.trim()).filter(Boolean),
             }
@@ -82,6 +88,7 @@ export const ReviewPage: React.FC<{ user: AuthUser; onToast: (t: string) => void
     (form.title !== current.title ||
       form.summary !== current.summary ||
       form.category !== current.category ||
+      form.group_id !== (current.group_id ?? "") ||
       form.agency !== (current.agency || "") ||
       form.tags !== current.tags.join(", "));
 
@@ -96,7 +103,7 @@ export const ReviewPage: React.FC<{ user: AuthUser; onToast: (t: string) => void
       </div>
       <ErrorNote text={error} />
       {!list && <Loading />}
-      {list && list.length === 0 && <Empty title={state === "waiting" ? "ไม่มีข่าวรอตรวจ" : "ยังไม่มีรายการ"} hint={state === "waiting" ? "เยี่ยม ตรวจครบแล้ว" : undefined} />}
+      {list?.length === 0 && <Empty title={state === "waiting" ? "ไม่มีข่าวรอตรวจ" : "ยังไม่มีรายการ"} hint={state === "waiting" ? "เยี่ยม ตรวจครบแล้ว" : undefined} />}
       {list && list.length > 0 && (
         <div className="grid gap-4 lg:grid-cols-5">
           <Card className="max-h-[75vh] overflow-y-auto lg:col-span-2">
@@ -124,11 +131,30 @@ export const ReviewPage: React.FC<{ user: AuthUser; onToast: (t: string) => void
                 )}
                 <fieldset disabled={busy} className="grid gap-3">
                   <label className="text-[13px] text-slate-700">หัวข้อ<input className="f-input mt-1" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} /></label>
-                  <label className="text-[13px] text-slate-700">สรุป<textarea className="f-input mt-1" rows={3} value={form.summary} onChange={(e) => setForm({ ...form, summary: e.target.value })} /></label>
+                  <label className="text-[13px] text-slate-700"><span>สรุป</span><textarea className="f-input mt-1" rows={3} value={form.summary} onChange={(e) => setForm({ ...form, summary: e.target.value })} /></label>
                   <div className="grid gap-3 md:grid-cols-2">
-                    <label className="text-[13px] text-slate-700">หมวด
-                      <select className="f-select mt-1 block w-full" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
-                        {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+                    <label className="text-[13px] text-slate-700">
+                      <span>กลุ่ม / หมวด</span>
+                      <select
+                        className="f-select mt-1 block w-full"
+                        value={form.group_id !== "" ? String(form.group_id) : form.category}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          const matched = groups.find((g) => String(g.group_id) === raw);
+                          if (matched) {
+                            setForm({ ...form, group_id: matched.group_id, category: matched.name });
+                          } else {
+                            setForm({ ...form, group_id: "", category: raw });
+                          }
+                        }}
+                      >
+                        {groups.map((g) => (
+                          <option key={g.group_id} value={String(g.group_id)}>{g.name}</option>
+                        ))}
+                        {!groups.some((g) => g.group_id === form.group_id) && form.category && (
+                          <option value={form.category}>{form.category}</option>
+                        )}
+                        {groups.length === 0 && CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
                       </select>
                     </label>
                     <label className="text-[13px] text-slate-700">หน่วยงานที่เกี่ยวข้อง<input className="f-input mt-1" value={form.agency} onChange={(e) => setForm({ ...form, agency: e.target.value })} placeholder="ไม่ทราบ" /></label>

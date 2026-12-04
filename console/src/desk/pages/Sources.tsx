@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, RefreshCw } from "lucide-react";
+import { AlertTriangle, FolderCog, RefreshCw } from "lucide-react";
 import { AuthUser } from "../../api";
-import { ImportRun, SourceAdmin, desk, thaiDate } from "../api";
-import { Card, ErrorNote, Loading, Page, SourceBadge } from "../ui";
+import { DeskGroup, ImportRun, SourceAdmin, desk, thaiDate } from "../api";
+import { GroupManagerPanel } from "../GroupSelect";
+import { Card, ErrorNote, GroupBadge, Loading, Page, SourceBadge } from "../ui";
 
 const RUN_WORD: Record<string, { text: string; tone: string }> = {
   done: { text: "สำเร็จ", tone: "bg-emerald-50 text-emerald-800 border-emerald-200" },
@@ -28,6 +29,8 @@ const Switch: React.FC<{ checked: boolean; onChange: (v: boolean) => void; label
 
 export const SourcesPage: React.FC<{ user: AuthUser; onToast: (t: string) => void }> = ({ user, onToast }) => {
   const [sources, setSources] = useState<SourceAdmin[] | null>(null);
+  const [groups, setGroups] = useState<DeskGroup[]>([]);
+  const [manageGroups, setManageGroups] = useState(false);
   const [runs, setRuns] = useState<ImportRun[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -35,6 +38,7 @@ export const SourcesPage: React.FC<{ user: AuthUser; onToast: (t: string) => voi
 
   const load = useCallback(() => {
     desk.sources(user).then(setSources).catch((e) => setError(e instanceof Error ? e.message : "โหลดไม่ได้"));
+    desk.groups(user, "news").then(setGroups).catch(() => setGroups([]));
     desk.imports(user).then(setRuns).catch(() => setRuns([]));
   }, [user]);
   useEffect(load, [load]);
@@ -51,7 +55,7 @@ export const SourcesPage: React.FC<{ user: AuthUser; onToast: (t: string) => voi
       setBusy(null);
     }
   };
-  const patch = async (key: string, body: { enabled?: boolean; auto_daily?: boolean }) => {
+  const patch = async (key: string, body: { enabled?: boolean; auto_daily?: boolean; group_id?: number }) => {
     try {
       await desk.patchSource(user, key, body);
       onToast("บันทึกแล้ว");
@@ -61,24 +65,42 @@ export const SourcesPage: React.FC<{ user: AuthUser; onToast: (t: string) => voi
     load();
   };
   const importable = (sources || []).filter((s) => s.importable);
+  const scheduleHours = importable.find((s) => s.auto_import_hours)?.auto_import_hours ?? 24;
+  const nextAuto = importable.find((s) => s.next_auto_import_at)?.next_auto_import_at ?? null;
+  const nextText = nextAuto ? ` (รอบถัดไป ${thaiDate(nextAuto, true)})` : "";
+  // one source after another, so the busy flag always names the source that is running
+  const importInOrder = (keys: string[]) => keys.reduce<Promise<void>>((done, key) => done.then(() => runImport(key)), Promise.resolve());
 
   return (
     <Page
       title="แหล่งข่าวและการนำเข้า"
-      hint="ระบบนำข่าวจากแต่ละแหล่งเข้ามาเองทุกวัน ปิดแหล่งที่ไม่ต้องการ หรือสั่งนำเข้าทันทีได้ที่นี่"
+      hint={`ระบบนำข่าวจากแต่ละแหล่งเข้ามาเองทุก ${scheduleHours} ชั่วโมง${nextText}`}
       actions={
-        <button
-          type="button"
-          className="f-btn-primary"
-          disabled={!!busy}
-          onClick={async () => {
-            for (const s of importable.filter((x) => x.enabled)) await runImport(s.key);
-          }}
-        >
-          <RefreshCw className="h-4 w-4" /> นำเข้าทุกแหล่งตอนนี้
-        </button>
+        <>
+          <button type="button" className="f-btn" onClick={() => setManageGroups((v) => !v)}>
+            <FolderCog className="h-4 w-4" /> จัดการกลุ่มคลังข่าว
+          </button>
+          <button
+            type="button"
+            className="f-btn-primary"
+            disabled={!!busy}
+            onClick={() => void importInOrder(importable.filter((x) => x.enabled).map((s) => s.key))}
+          >
+            <RefreshCw className="h-4 w-4" /> นำเข้าทุกแหล่งตอนนี้
+          </button>
+        </>
       }
     >
+      {manageGroups && (
+        <GroupManagerPanel
+          user={user}
+          scope="news"
+          groups={groups}
+          onChanged={load}
+          onToast={onToast}
+          onClose={() => setManageGroups(false)}
+        />
+      )}
       <ErrorNote text={error} />
       {!sources && <Loading />}
       <div className="grid gap-4 md:grid-cols-2">
@@ -88,7 +110,10 @@ export const SourcesPage: React.FC<{ user: AuthUser; onToast: (t: string) => voi
             <Card key={s.key} className={`p-5 ${s.enabled ? "" : "opacity-70"}`}>
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <SourceBadge sourceKey={s.key} label={s.label} />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <SourceBadge sourceKey={s.key} label={s.label} />
+                    {s.group_name && <GroupBadge name={s.group_name} color={s.group_color} />}
+                  </div>
                   <p className="mt-2 text-[13px] text-slate-600">{s.description}</p>
                 </div>
                 <div className="text-right">
@@ -106,6 +131,12 @@ export const SourcesPage: React.FC<{ user: AuthUser; onToast: (t: string) => voi
                 <div>รอตรวจ: <span className="text-slate-900">{s.waiting}</span></div>
                 <div>นำเข้าครั้งล่าสุด: <span className="text-slate-900">{thaiDate(s.last_imported_at, true)}</span></div>
                 <div>ไฟล์ที่พบ: <span className="text-slate-900">{s.files_available ?? 0}</span></div>
+                <div className="col-span-2">
+                  รอบอัตโนมัติถัดไป:{" "}
+                  <span className="text-slate-900">
+                    {s.enabled && s.auto_daily && s.next_auto_import_at ? thaiDate(s.next_auto_import_at, true) : "ปิดการนำเข้าอัตโนมัติ"}
+                  </span>
+                </div>
               </div>
               {s.last_run && last && (
                 <div className="mt-2 text-[13px]">
@@ -113,9 +144,21 @@ export const SourcesPage: React.FC<{ user: AuthUser; onToast: (t: string) => voi
                   <span className="text-slate-600">{s.last_run.message}</span>
                 </div>
               )}
-              <div className="mt-4 flex flex-wrap items-center gap-4 border-t border-slate-100 pt-3">
+              <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-slate-100 pt-3">
                 <Switch checked={s.enabled} onChange={(v) => void patch(s.key, { enabled: v })} label="เปิดใช้แหล่งนี้" />
                 <Switch checked={s.auto_daily} onChange={(v) => void patch(s.key, { auto_daily: v })} label="นำเข้าเองทุกวัน" />
+                {groups.length > 0 && (
+                  <select
+                    aria-label={`กลุ่มของแหล่ง ${s.label}`}
+                    className="f-select !py-1 !text-[12px]"
+                    value={s.group_id ?? ""}
+                    onChange={(e) => void patch(s.key, { group_id: Number(e.target.value) })}
+                  >
+                    {groups.map((g) => (
+                      <option key={g.group_id} value={g.group_id}>{g.name}</option>
+                    ))}
+                  </select>
+                )}
                 <button type="button" className="f-btn ml-auto" disabled={!!busy || !s.enabled} onClick={() => void runImport(s.key)}>
                   {busy === s.key ? "กำลังนำเข้า…" : "นำเข้าตอนนี้"}
                 </button>
@@ -146,8 +189,8 @@ export const SourcesPage: React.FC<{ user: AuthUser; onToast: (t: string) => voi
               </div>
               {openRun === r.run_id && (
                 <ul className="mt-2 space-y-1 rounded-lg bg-slate-50 p-3 text-[13px] text-slate-700">
-                  {r.problems.map((p, i) => (
-                    <li key={i}><span className="text-slate-500">{p.file}</span> — {p.reason}</li>
+                  {r.problems.map((p) => (
+                    <li key={p.id}><span className="text-slate-500">{p.file}</span> — {p.reason}</li>
                   ))}
                 </ul>
               )}

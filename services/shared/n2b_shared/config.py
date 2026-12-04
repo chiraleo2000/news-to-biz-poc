@@ -83,6 +83,12 @@ class Settings(BaseSettings):
     # News desk (role-based console)
     DESK_FILES_DIR: str = "/data/desk"  # files people upload through the console
     DESK_AUTO_IMPORT_HOURS: float = 6.0  # 0 = no automatic import
+
+    # Part 2.6 read-only n2b-mcp gateway
+    MCP_DATA_PUBLIC_URL: str = "https://ai-pc-dev-poc.ngrok-free.app/mcp"
+    MCP_RATE_LIMIT_PER_MIN: int = 60
+    MCP_CACHE_TTL_SEC: int = 600
+    MCP_MAX_RESPONSE_BYTES: int = 102400
     SIBLING_MCP_HOST: str = "host.docker.internal"
     SIBLING_GATEWAY_URL: str = "http://host.docker.internal:8790"
     SIBLING_MCP_AI_URL: str = ""

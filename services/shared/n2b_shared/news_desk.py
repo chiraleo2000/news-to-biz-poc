@@ -21,7 +21,7 @@ import re
 import time
 import uuid
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -29,12 +29,21 @@ from typing import Any
 from psycopg.types.json import Jsonb
 
 from .config import get_settings
+from .text_utils import tokenize_for_tsvector
 
 logger = logging.getLogger(__name__)
 
 DATE_FILE_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})_(news|crime|cyber)\.json$")
 TAG_RE = re.compile(r"<[^>]+>")
 SPACE_RE = re.compile(r"[ \t]+")
+TRAILING_NA_RE = re.compile(r"\s(N/?A)$")  # single whitespace, not \s+ followed by \s*: avoids quadratic backtracking
+
+# archive folders under SIBLING_ROOT
+AI_DIR = "ai/data"
+AI_DOCUMENT_DIR = "ai/Document"
+GOV_DIR = "gov/data"
+POLICE_DIR = "police/data"  # crime and cyber news share this folder
+LAW_DIR = "tech-law/data"
 
 
 @dataclass(frozen=True)
@@ -45,13 +54,15 @@ class DeskSource:
     category: str
 
 
+OTHER_CATEGORY = "อื่น ๆ"  # fallback group name for items without a known category
+
 SOURCES: dict[str, DeskSource] = {
     "ai": DeskSource("ai", "ข่าวเทคโนโลยีและ AI", "ข่าว AI และเทคโนโลยีทั้งไทยและต่างประเทศ อัปเดตรายวัน", "เทคโนโลยีและ AI"),
     "gov": DeskSource("gov", "ข่าวหน่วยงานรัฐ", "ข่าวนโยบายและการประชาสัมพันธ์จากกระทรวงและหน่วยงานรัฐ", "นโยบายและหน่วยงานรัฐ"),
     "police": DeskSource("police", "ข่าวอาชญากรรมและความปลอดภัย", "ข่าวคดี การจับกุม และการเตือนภัยจากตำรวจและหน่วยงานยุติธรรม", "อาชญากรรมและความปลอดภัย"),
     "cyber": DeskSource("cyber", "ข่าวภัยไซเบอร์", "ข่าวภัยออนไลน์ การหลอกลวง และความปลอดภัยไซเบอร์", "ภัยไซเบอร์"),
     "law": DeskSource("law", "กฎหมายเทคโนโลยี", "กฎหมาย ร่างกฎหมาย และประกาศด้านดิจิทัลที่ออกใหม่", "กฎหมายและข้อบังคับ"),
-    "manual": DeskSource("manual", "เพิ่มโดยผู้ใช้", "ข่าวและเอกสารที่ผู้ใช้เพิ่มเอง", "อื่น ๆ"),
+    "manual": DeskSource("manual", "เพิ่มโดยผู้ใช้", "ข่าวและเอกสารที่ผู้ใช้เพิ่มเอง", OTHER_CATEGORY),
 }
 IMPORTABLE = ("ai", "gov", "police", "cyber", "law")
 CATEGORIES = [s.category for s in SOURCES.values()]
@@ -86,7 +97,7 @@ def _text(value: Any) -> str:
     text = str(value).strip()
     if text.lower() in _EMPTY_WORDS:
         return ""
-    return re.sub(r"\s+(N/?A)\s*$", "", text)
+    return TRAILING_NA_RE.sub("", text).rstrip()
 
 
 def strip_html(raw: str) -> str:
@@ -175,7 +186,7 @@ def _sampled(external_id: str, every: int = 10) -> bool:
 
 
 def item_id_for(source_key: str, external_id: str) -> str:
-    return "N-" + hashlib.sha1(f"{source_key}:{external_id}".encode()).hexdigest()[:12].upper()
+    return "N-" + hashlib.sha1(f"{source_key}:{external_id}".encode(), usedforsecurity=False).hexdigest()[:12].upper()
 
 
 # ------------------------------------------------------------------ readers
@@ -199,42 +210,51 @@ def _dated_files(folder: Path, kind: str) -> list[tuple[str, Path]]:
     return sorted(out)
 
 
+def _ai_files(root: Path) -> list[tuple[str, Path]]:
+    files = _dated_files(root / AI_DIR, "news")
+    doc_root = root / AI_DOCUMENT_DIR
+    if doc_root.is_dir():
+        with os.scandir(doc_root) as it:
+            dirs = sorted(entry.path for entry in it if entry.is_dir())
+        for d in dirs:
+            files += _dated_files(Path(d), "news")
+    return files
+
+
+def _law_files(root: Path) -> list[tuple[str, Path]]:
+    base = root / LAW_DIR
+    if not base.is_dir():
+        return []
+    out = []
+    with os.scandir(base) as it:
+        for entry in it:
+            if entry.is_dir():
+                content = Path(entry.path) / "content.json"
+                if content.is_file():
+                    out.append((entry.name, content))
+    return sorted(out)
+
+
+# how each source is read from disk: one reader per source
+_SOURCE_READERS: dict[str, Callable[[Path], list[tuple[str, Path]]]] = {
+    "ai": _ai_files,
+    "gov": lambda root: _dated_files(root / GOV_DIR, "news"),
+    "police": lambda root: _dated_files(root / POLICE_DIR, "crime"),
+    "cyber": lambda root: _dated_files(root / POLICE_DIR, "cyber"),
+    "law": _law_files,
+}
+# the folder each source needs before it can be imported
+_SOURCE_FOLDERS: dict[str, str] = {"ai": AI_DIR, "gov": GOV_DIR, "police": POLICE_DIR, "cyber": POLICE_DIR, "law": LAW_DIR}
+
+
 def source_files(key: str) -> list[tuple[str, Path]]:
-    root = sibling_root()
-    if key == "ai":
-        files = _dated_files(root / "ai/data", "news")
-        doc_root = root / "ai/Document"
-        if doc_root.is_dir():
-            with os.scandir(doc_root) as it:
-                dirs = sorted(entry.path for entry in it if entry.is_dir())
-            for d in dirs:
-                files += _dated_files(Path(d), "news")
-        return files
-    if key == "gov":
-        return _dated_files(root / "gov/data", "news")
-    if key == "police":
-        return _dated_files(root / "police/data", "crime")
-    if key == "cyber":
-        return _dated_files(root / "police/data", "cyber")
-    if key == "law":
-        base = root / "tech-law/data"
-        if not base.is_dir():
-            return []
-        out = []
-        with os.scandir(base) as it:
-            for entry in it:
-                if entry.is_dir():
-                    content = Path(entry.path) / "content.json"
-                    if content.is_file():
-                        out.append((entry.name, content))
-        return sorted(out)
-    return []
+    reader = _SOURCE_READERS.get(key)
+    return reader(sibling_root()) if reader else []
 
 
 def source_folder_exists(key: str) -> bool:
-    root = sibling_root()
-    folder = {"ai": "ai/data", "gov": "gov/data", "police": "police/data", "cyber": "police/data", "law": "tech-law/data"}.get(key)
-    return bool(folder) and (root / folder).is_dir()
+    folder = _SOURCE_FOLDERS.get(key)
+    return folder is not None and (sibling_root() / folder).is_dir()
 
 
 def _daily_pdf(day: str) -> str | None:
@@ -250,62 +270,100 @@ def _law_pdf(day_dir: Path) -> str | None:
     return str(any_pdf[0]) if any_pdf else None
 
 
-def normalise(key: str, post: dict[str, Any], day: str, path: Path) -> dict[str, Any] | None:
-    src = SOURCES[key]
-    external_id = str(post.get("id") or post.get("slug") or "").strip()
+_LAW_HEADER_PREFIXES = ("วันที่ประกาศ:", "แหล่งอ้างอิง:")
+
+
+def _law_fields(post: dict[str, Any], day: str, path: Path) -> dict[str, Any]:
+    """Tech-law items: the law text is the body, and every law is sent to review."""
+    body = "\n".join(
+        ln for ln in strip_html(str(post.get("content_html") or "")).splitlines()
+        if not ln.startswith(_LAW_HEADER_PREFIXES)
+    )
+    return {
+        "title": str(post.get("title") or "").replace("_", " ").strip(),
+        "body": body,
+        "business": short_summary(_text(post.get("comments")), 600),
+        "agency": None,
+        "publisher": "Tech Law Thailand",
+        "importance": "high",
+        "provinces": [],
+        "topic": "กฎหมายใหม่",
+        "file_path": _law_pdf(path.parent),
+        "published": _when(post.get("announcement_date"), day),
+    }
+
+
+def _news_fields(key: str, post: dict[str, Any], day: str) -> dict[str, Any]:
+    """Fields that differ between the AI, government, police and cyber archives."""
+    if key == "ai":
+        return {
+            "business": _text(post.get("actions_business")) or _text(post.get("tech_impact")),
+            "agency": None,
+            "publisher": post.get("source_name"),
+            "importance": _importance(post.get("urgency"), "high" if post.get("breakthrough_potential") else None),
+            "topic": post.get("topic_group") or post.get("category"),
+            "file_path": _daily_pdf(day),
+        }
+    if key == "gov":
+        return {
+            "business": _text(post.get("bd_opportunity")),
+            "agency": _agency(post.get("agency")),
+            "publisher": _publisher(post.get("agency")),
+            "importance": _importance(post.get("priority"), post.get("urgency")),
+            "topic": post.get("topic") or post.get("category_label"),
+            "file_path": None,
+        }
+    # police (crime) and cyber news come from the media, with the agency in the same field
+    return {
+        "business": _text(post.get("actions_org")),
+        "agency": _agency(post.get("agency")),
+        "publisher": _publisher(post.get("agency")),
+        "importance": _importance(post.get("severity"), post.get("priority")),
+        "topic": post.get("topic"),
+        "file_path": None,
+    }
+
+
+def _source_fields(key: str, post: dict[str, Any], day: str, path: Path) -> dict[str, Any]:
     if key == "law":
-        title = str(post.get("title") or "").replace("_", " ").strip()
-        body = "\n".join(
-            ln for ln in strip_html(str(post.get("content_html") or "")).splitlines()
-            if not ln.startswith(("วันที่ประกาศ:", "แหล่งอ้างอิง:"))
-        )
-        business = short_summary(_text(post.get("comments")), 600)
-        agency = None
-        publisher = "Tech Law Thailand"
-        importance = "high"
-        provinces: list[str] = []
-        topic = "กฎหมายใหม่"
-        file_path = _law_pdf(path.parent)
-        published = _when(post.get("announcement_date"), day)
-    else:
-        title = str(post.get("title_th") or post.get("title") or "").strip()
-        body = _text(post.get("content"))
-        provinces = [str(p) for p in post.get("province") or [] if p]
-        if key == "ai":
-            business = _text(post.get("actions_business")) or _text(post.get("tech_impact"))
-            agency = None
-            publisher = post.get("source_name")
-            importance = _importance(post.get("urgency"), "high" if post.get("breakthrough_potential") else None)
-            topic = post.get("topic_group") or post.get("category")
-            file_path = _daily_pdf(day)
-        elif key == "gov":
-            business = _text(post.get("bd_opportunity"))
-            agency = _agency(post.get("agency"))
-            publisher = _publisher(post.get("agency"))
-            importance = _importance(post.get("priority"), post.get("urgency"))
-            topic = post.get("topic") or post.get("category_label")
-            file_path = None
-        else:
-            business = _text(post.get("actions_org"))
-            agency = _agency(post.get("agency"))
-            publisher = _publisher(post.get("agency"))
-            importance = _importance(post.get("severity"), post.get("priority"))
-            topic = post.get("topic")
-            file_path = None
-        published = _when(post.get("published_at"), day)
-    title_made = False
-    if not title and len(body) >= 80:  # some archive days lost their headings: keep the news, name it from its first sentence
-        first = re.split(r"(?<=[.!?。])\s+|\n", body.strip(), maxsplit=1)[0].strip()
-        title = first[:117].rstrip() + ("…" if len(first) > 117 else "")
-        title_made = True
-    if title and not external_id:
-        external_id = "H-" + hashlib.sha1(f"{title}\n{body}".encode()).hexdigest()[:16]
-    if not external_id or not title:
-        return None
-    summary = short_summary(_text(post.get("exec_blurb")) or body)
+        return _law_fields(post, day, path)
+    fields = _news_fields(key, post, day)
+    fields.update({
+        "title": str(post.get("title_th") or post.get("title") or "").strip(),
+        "body": _text(post.get("content")),
+        "provinces": [str(p) for p in post.get("province") or [] if p],
+        "published": _when(post.get("published_at"), day),
+    })
+    return fields
+
+
+def _title_from_body(body: str) -> str:
+    """Name a news item from its first sentence, for archive days that lost their headings."""
+    first = re.split(r"(?<=[.!?。])\s+|\n", body.strip(), maxsplit=1)[0].strip()
+    return first[:117].rstrip() + ("…" if len(first) > 117 else "")
+
+
+def _post_url(post: dict[str, Any]) -> Any:
     url = post.get("source_url") or post.get("url")
     if not url and isinstance(post.get("references"), list) and post["references"]:
         url = post["references"][0].get("url")
+    return url
+
+
+def normalise(key: str, post: dict[str, Any], day: str, path: Path) -> dict[str, Any] | None:
+    src = SOURCES[key]
+    external_id = str(post.get("id") or post.get("slug") or "").strip()
+    fields = _source_fields(key, post, day, path)
+    title, body = fields["title"], fields["body"]
+    title_made = False
+    if not title and len(body) >= 80:  # keep the news; the heading is named from its first sentence
+        title = _title_from_body(body)
+        title_made = True
+    if title and not external_id:
+        external_id = "H-" + hashlib.sha1(f"{title}\n{body}".encode(), usedforsecurity=False).hexdigest()[:16]
+    if not external_id or not title:
+        return None
+    summary = short_summary(_text(post.get("exec_blurb")) or body)
     return {
         "item_id": item_id_for(key, external_id),
         "source_key": key,
@@ -313,17 +371,17 @@ def normalise(key: str, post: dict[str, Any], day: str, path: Path) -> dict[str,
         "title": title[:500],
         "summary": summary,
         "body": body[:60000],
-        "url": url,
-        "publisher": (str(publisher).strip() or None) if publisher else None,
-        "agency": agency,
+        "url": _post_url(post),
+        "publisher": (str(fields["publisher"]).strip() or None) if fields["publisher"] else None,
+        "agency": fields["agency"],
         "category": src.category,
-        "topic": (str(topic).strip() or None) if topic else None,
+        "topic": (str(fields["topic"]).strip() or None) if fields["topic"] else None,
         "tags": _tags(post.get("tags")) or _tags(post.get("related_domains")),
-        "provinces": provinces[:10],
-        "importance": importance,
-        "business_note": short_summary(business, 900),
-        "published_at": published,
-        "file_path": file_path,
+        "provinces": fields["provinces"][:10],
+        "importance": fields["importance"],
+        "business_note": short_summary(fields["business"], 900),
+        "published_at": fields["published"],
+        "file_path": fields["file_path"],
         "content_hash": content_hash(title, body),
         "origin_file": f"{path.parent.name}/{path.name}",
         "title_made": title_made,
@@ -346,7 +404,84 @@ def review_reason_for_new(item: dict[str, Any]) -> str | None:
     return None
 
 
-# ------------------------------------------------------------------ import
+# ------------------------------------------------------------------ groups & import
+GROUP_COLORS = ("sky", "amber", "emerald", "violet", "indigo", "rose", "teal", "slate")
+_DEFAULT_SOURCE_GROUP = {
+    "ai": "ไอทีและ ai",
+    "gov": "หน่วยงานรัฐ",
+    "law": "กฎหมาย",
+    "police": "ความปลอดภัย/ไซเบอร์",
+    "cyber": "ความปลอดภัย/ไซเบอร์",
+    "manual": OTHER_CATEGORY,
+}
+
+
+def normalize_group_name(name: str) -> str:
+    return re.sub(r"\s+", " ", (name or "").strip()).lower()
+
+
+def default_group_id(cur, scope: str = "news") -> int | None:
+    cur.execute(
+        "SELECT group_id FROM desk_groups WHERE scope = %s ORDER BY is_default DESC, sort_order DESC LIMIT 1",
+        (scope,),
+    )
+    row = cur.fetchone()
+    return int(row["group_id"]) if row else None
+
+
+def resolve_source_group_id(cur, source_key: str) -> int | None:
+    cur.execute("SELECT group_id FROM desk_sources WHERE source_key = %s", (source_key,))
+    row = cur.fetchone()
+    if row and row.get("group_id") is not None:
+        return int(row["group_id"])
+    norm = _DEFAULT_SOURCE_GROUP.get(source_key, OTHER_CATEGORY)
+    cur.execute("SELECT group_id FROM desk_groups WHERE scope = 'news' AND norm_name = %s", (norm,))
+    row = cur.fetchone()
+    if row:
+        return int(row["group_id"])
+    return default_group_id(cur, "news")
+
+
+def sync_backoffice_subjects(cur) -> None:
+    """Populate initial back-office subjects from curated internal_records (idempotent)."""
+    cur.execute(
+        """
+        INSERT INTO desk_backoffice_subjects (group_id, name, detail, source_record_id, created_by)
+        SELECT
+            g.group_id,
+            r.title,
+            COALESCE(
+                NULLIF(r.fields->>'summary', ''),
+                NULLIF(r.fields->>'role', ''),
+                NULLIF(r.fields->>'services', ''),
+                NULLIF(r.fields->>'agency_name', ''),
+                NULLIF(r.fields->>'scope', ''),
+                ''
+            ),
+            r.record_id,
+            'system'
+        FROM internal_records r
+        JOIN desk_groups g
+          ON g.scope = 'backoffice'
+         AND g.norm_name = CASE r.db_target
+              WHEN 'partners' THEN 'พาร์ทเนอร์'
+              WHEN 'agency' THEN 'หน่วยงานรัฐ'
+              WHEN 'laws' THEN 'ประกาศ/สัญญา'
+              WHEN 'presales' THEN 'ประกาศ/สัญญา'
+              WHEN 'postsales' THEN 'ประกาศ/สัญญา'
+              WHEN 'customers' THEN 'ลูกค้า'
+              WHEN 'standards' THEN 'มาตรฐาน'
+              ELSE 'อื่น ๆ'
+          END
+        WHERE COALESCE(TRIM(r.title), '') <> ''
+          AND r.record_id !~ '^[A-Z]{3}-[0-9A-F]{6}$'
+          AND r.title NOT ILIKE '%%E2E%%'
+          AND r.title NOT ILIKE '%%smoke%%'
+        ON CONFLICT (source_record_id) DO NOTHING
+        """
+    )
+
+
 def ensure_sources(cur) -> None:
     for s in SOURCES.values():
         cur.execute(
@@ -356,6 +491,16 @@ def ensure_sources(cur) -> None:
             ON CONFLICT (source_key) DO UPDATE SET label = EXCLUDED.label, description = EXCLUDED.description
             """,
             (s.key, s.label, s.description, s.key != "manual"),
+        )
+    for key, norm in _DEFAULT_SOURCE_GROUP.items():
+        cur.execute(
+            """
+            UPDATE desk_sources s
+            SET group_id = g.group_id
+            FROM desk_groups g
+            WHERE s.source_key = %s AND s.group_id IS NULL AND g.scope = 'news' AND g.norm_name = %s
+            """,
+            (key, norm),
         )
 
 
@@ -383,26 +528,73 @@ _UPSERT_COLS = (
 )
 
 
+def desk_tokens_text(item: dict[str, Any]) -> str:
+    tags = " ".join(str(t) for t in (item.get("tags") or []))
+    parts = [
+        str(item.get("title") or ""),
+        str(item.get("summary") or ""),
+        str(item.get("agency") or ""),
+        str(item.get("publisher") or ""),
+        str(item.get("topic") or ""),
+        tags,
+        str(item.get("body") or "")[:8000],
+    ]
+    return tokenize_for_tsvector(" ".join(p for p in parts if p))
+
+
+def backfill_desk_tokens(conn, batch_size: int = 500) -> int:
+    """Populate `desk_items.tokens` for existing rows so FTS searches cover all imported archives."""
+    updated = 0
+    while True:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT item_id, title, summary, agency, publisher, topic, tags, body
+                FROM desk_items
+                WHERE tokens IS NULL
+                ORDER BY imported_at DESC
+                LIMIT %s
+                """,
+                (batch_size,),
+            )
+            rows = cur.fetchall()
+            if not rows:
+                break
+            for row in rows:
+                cur.execute(
+                    "UPDATE desk_items SET tokens = to_tsvector('simple', %s) WHERE item_id = %s",
+                    (desk_tokens_text(row), row["item_id"]),
+                )
+            updated += len(rows)
+        conn.commit()
+    return updated
+
+
 def upsert_item(cur, item: dict[str, Any], *, added_by: str | None = None) -> str:
     """Insert or refresh one item. Returns 'new', 'updated' or 'unchanged'."""
     cur.execute(
-        "SELECT content_hash, review_status, version FROM desk_items WHERE source_key = %s AND external_id = %s",
+        "SELECT content_hash, review_status, version, group_id FROM desk_items WHERE source_key = %s AND external_id = %s",
         (item["source_key"], item["external_id"]),
     )
     row = cur.fetchone()
     if row and row["content_hash"] == item["content_hash"]:
         return "unchanged"
+    tok_text = desk_tokens_text(item)
+    group_id = item.get("group_id")
     if row:
         sets = ", ".join(f"{c} = %s" for c in _UPSERT_COLS)
         keep_rejected = row["review_status"] == "rejected"
+        next_group = group_id if group_id is not None else (row.get("group_id") or resolve_source_group_id(cur, item["source_key"]))
         cur.execute(
             f"""
-            UPDATE desk_items SET {sets}, version = version + 1, updated_at = NOW(),
+            UPDATE desk_items SET {sets}, group_id = %s, tokens = to_tsvector('simple', %s), version = version + 1, updated_at = NOW(),
                    review_status = %s, review_reason = %s
             WHERE source_key = %s AND external_id = %s
             """,  # noqa: S608 - column names are constants
             (
                 *[item[c] for c in _UPSERT_COLS],
+                next_group,
+                tok_text,
                 "rejected" if keep_rejected else "waiting",
                 None if keep_rejected else "เนื้อหาเปลี่ยนจากครั้งก่อน",
                 item["source_key"],
@@ -410,15 +602,16 @@ def upsert_item(cur, item: dict[str, Any], *, added_by: str | None = None) -> st
             ),
         )
         return "updated"
+    resolved_group = group_id if group_id is not None else resolve_source_group_id(cur, item["source_key"])
     reason = review_reason_for_new(item) if item["source_key"] != "manual" else "เพิ่มโดยผู้ใช้"
-    cols = ("item_id", "source_key", "external_id", *_UPSERT_COLS, "added_by", "review_status", "review_reason")
+    cols = ("item_id", "source_key", "external_id", *_UPSERT_COLS, "group_id", "added_by", "review_status", "review_reason")
     vals = (
         item["item_id"], item["source_key"], item["external_id"], *[item[c] for c in _UPSERT_COLS],
-        added_by, "waiting" if reason else "unchecked", reason,
+        resolved_group, added_by, "waiting" if reason else "unchecked", reason,
     )
     cur.execute(
-        f"INSERT INTO desk_items ({', '.join(cols)}) VALUES ({', '.join(['%s'] * len(cols))})",  # noqa: S608
-        vals,
+        f"INSERT INTO desk_items ({', '.join(cols)}, tokens) VALUES ({', '.join(['%s'] * len(cols))}, to_tsvector('simple', %s))",  # noqa: S608
+        (*vals, tok_text),
     )
     return "new"
 
@@ -427,7 +620,7 @@ def _iter_items(key: str, problems: list[tuple[str, str]]) -> Iterator[tuple[Pat
     for day, path in source_files(key):
         try:
             posts = _load_posts(path)
-        except (OSError, ValueError, json.JSONDecodeError):
+        except (OSError, ValueError):  # json.JSONDecodeError is a ValueError
             problems.append((f"{path.parent.name}/{path.name}", "อ่านไฟล์ไม่ได้ รูปแบบไฟล์ไม่ถูกต้อง"))
             continue
         for post in posts:
@@ -461,19 +654,29 @@ def _import_items(conn, cur, key: str, counts: dict[str, int], problems: list[tu
     return files_read
 
 
-def run_import(conn, key: str, actor: str) -> dict[str, Any]:
-    """Import one source. Safe to call twice at once: the second call waits for nothing and says so."""
-    if key not in IMPORTABLE:
-        raise ValueError("แหล่งนี้นำเข้าอัตโนมัติไม่ได้")
-    lock_key = int(hashlib.sha256(f"desk_import:{key}".encode()).hexdigest()[:15], 16)
+@dataclass
+class _ImportRun:
+    """The state of one import run, filled in step by step and saved at the end."""
+    run_id: str
+    key: str
+    counts: dict[str, int] = field(default_factory=lambda: {"new": 0, "updated": 0, "unchanged": 0, "failed": 0})
+    problems: list[tuple[str, str]] = field(default_factory=list)
+    files_read: set[str] = field(default_factory=set)
+    status: str = "failed"
+    message: str = "นำเข้าไม่สำเร็จ ลองใหม่อีกครั้ง"
+
+
+def _try_lock(conn, lock_key: int) -> bool:
     with conn.cursor() as cur:
         cur.execute("SELECT pg_try_advisory_lock(%s) AS ok", (lock_key,))
-        got_lock = bool((cur.fetchone() or {}).get("ok"))
+        got = bool((cur.fetchone() or {}).get("ok"))
     conn.commit()
-    if not got_lock:
-        return {"run_id": None, "source_key": key, "status": "running", "message": "กำลังนำเข้าแหล่งนี้อยู่ รอสักครู่แล้วลองใหม่",
-                "new": 0, "updated": 0, "unchanged": 0, "failed": 0, "files_read": 0}
-    with conn.cursor() as cur:  # we hold the lock, so any run still marked as running was cut off (restart/crash)
+    return got
+
+
+def _close_stale_runs(conn, key: str) -> None:
+    """We hold the lock, so any run still marked as running was cut off (restart/crash)."""
+    with conn.cursor() as cur:
         cur.execute(
             """
             UPDATE desk_imports SET status = 'failed', finished_at = NOW(),
@@ -483,55 +686,78 @@ def run_import(conn, key: str, actor: str) -> dict[str, Any]:
             (key,),
         )
     conn.commit()
-    run_id = "IMP-" + uuid.uuid4().hex[:10].upper()
-    counts = {"new": 0, "updated": 0, "unchanged": 0, "failed": 0}
-    problems: list[tuple[str, str]] = []
-    files_read: set[str] = set()
-    status, message = "failed", "นำเข้าไม่สำเร็จ ลองใหม่อีกครั้ง"
+
+
+def _summarise(run: _ImportRun) -> None:
+    counts = run.counts
+    if counts["new"] + counts["updated"] + counts["unchanged"] == 0:
+        run.message = "อ่านไฟล์ข่าวไม่ได้เลย ดูรายละเอียดปัญหา"
+        return
+    run.status = "partial" if (run.problems or counts["failed"]) else "done"
+    run.message = (
+        f"ข่าวใหม่ {counts['new']} • ปรับปรุง {counts['updated']} • ไม่เปลี่ยน {counts['unchanged']}"
+        + (f" • มีปัญหา {len(run.problems)}" if run.problems else "")
+    )
+
+
+def _scan_source(conn, run: _ImportRun, actor: str) -> None:
+    """Record the run, then read the archive files of its source."""
+    with conn.cursor() as cur:
+        cur.execute("INSERT INTO desk_imports (run_id, source_key, started_by) VALUES (%s, %s, %s)", (run.run_id, run.key, actor))
+        conn.commit()
+        files_found = source_files(run.key)
+        if not source_folder_exists(run.key):
+            run.message = "ไม่พบโฟลเดอร์ข้อมูลของแหล่งนี้ ตรวจว่าวางโฟลเดอร์ข้อมูลไว้ถูกที่"
+            return
+        if not files_found:
+            run.message = "โฟลเดอร์ว่าง ไม่พบไฟล์ข่าว"
+            return
+        run.files_read = _import_items(conn, cur, run.key, run.counts, run.problems)
+    _summarise(run)
+
+
+def _finish_run(conn, run: _ImportRun, lock_key: int) -> None:
+    counts = run.counts
+    with conn.cursor() as cur:
+        for file_name, reason in run.problems[:200]:
+            cur.execute(
+                "INSERT INTO desk_import_problems (run_id, file_name, reason) VALUES (%s, %s, %s)",
+                (run.run_id, file_name, reason),
+            )
+        cur.execute(
+            """
+            UPDATE desk_imports SET finished_at = NOW(), status = %s, files_read = %s, items_new = %s,
+                   items_updated = %s, items_unchanged = %s, items_failed = %s, message = %s
+            WHERE run_id = %s
+            """,
+            (run.status, len(run.files_read), counts["new"], counts["updated"], counts["unchanged"], counts["failed"], run.message, run.run_id),
+        )
+        if run.status != "failed":
+            cur.execute("UPDATE desk_sources SET last_imported_at = NOW() WHERE source_key = %s", (run.key,))
+        conn.commit()
+        cur.execute("SELECT pg_advisory_unlock(%s)", (lock_key,))
+    conn.commit()
+
+
+def run_import(conn, key: str, actor: str) -> dict[str, Any]:
+    """Import one source. Safe to call twice at once: the second call waits for nothing and says so."""
+    if key not in IMPORTABLE:
+        raise ValueError("แหล่งนี้นำเข้าอัตโนมัติไม่ได้")
+    lock_key = int(hashlib.sha256(f"desk_import:{key}".encode()).hexdigest()[:15], 16)
+    if not _try_lock(conn, lock_key):
+        return {"run_id": None, "source_key": key, "status": "running", "message": "กำลังนำเข้าแหล่งนี้อยู่ รอสักครู่แล้วลองใหม่",
+                "new": 0, "updated": 0, "unchanged": 0, "failed": 0, "files_read": 0}
+    _close_stale_runs(conn, key)
+    run = _ImportRun(run_id="IMP-" + uuid.uuid4().hex[:10].upper(), key=key)
     try:
-        with conn.cursor() as cur:
-            cur.execute("INSERT INTO desk_imports (run_id, source_key, started_by) VALUES (%s, %s, %s)", (run_id, key, actor))
-            conn.commit()
-            files_found = source_files(key)
-            if not source_folder_exists(key):
-                message = "ไม่พบโฟลเดอร์ข้อมูลของแหล่งนี้ ตรวจว่าวางโฟลเดอร์ข้อมูลไว้ถูกที่"
-            elif not files_found:
-                message = "โฟลเดอร์ว่าง ไม่พบไฟล์ข่าว"
-            else:
-                files_read = _import_items(conn, cur, key, counts, problems)
-                if counts["new"] + counts["updated"] + counts["unchanged"] == 0:
-                    message = "อ่านไฟล์ข่าวไม่ได้เลย ดูรายละเอียดปัญหา"
-                else:
-                    status = "partial" if (problems or counts["failed"]) else "done"
-                    message = (
-                        f"ข่าวใหม่ {counts['new']} • ปรับปรุง {counts['updated']} • ไม่เปลี่ยน {counts['unchanged']}"
-                        + (f" • มีปัญหา {len(problems)}" if problems else "")
-                    )
+        _scan_source(conn, run, actor)
     except Exception as exc:  # the run must never stay "running" forever
         logger.exception("desk import %s crashed: %s", key, exc)
         conn.rollback()
-        status, message = "failed", "นำเข้าไม่สำเร็จเพราะระบบขัดข้อง ลองใหม่อีกครั้ง"
+        run.status, run.message = "failed", "นำเข้าไม่สำเร็จเพราะระบบขัดข้อง ลองใหม่อีกครั้ง"
     finally:
-        with conn.cursor() as cur:
-            for file_name, reason in problems[:200]:
-                cur.execute(
-                    "INSERT INTO desk_import_problems (run_id, file_name, reason) VALUES (%s, %s, %s)",
-                    (run_id, file_name, reason),
-                )
-            cur.execute(
-                """
-                UPDATE desk_imports SET finished_at = NOW(), status = %s, files_read = %s, items_new = %s,
-                       items_updated = %s, items_unchanged = %s, items_failed = %s, message = %s
-                WHERE run_id = %s
-                """,
-                (status, len(files_read), counts["new"], counts["updated"], counts["unchanged"], counts["failed"], message, run_id),
-            )
-            if status != "failed":
-                cur.execute("UPDATE desk_sources SET last_imported_at = NOW() WHERE source_key = %s", (key,))
-            conn.commit()
-            cur.execute("SELECT pg_advisory_unlock(%s)", (lock_key,))
-        conn.commit()
-    return {"run_id": run_id, "source_key": key, "status": status, "message": message, **counts, "files_read": len(files_read)}
+        _finish_run(conn, run, lock_key)
+    return {"run_id": run.run_id, "source_key": key, "status": run.status, "message": run.message, **run.counts, "files_read": len(run.files_read)}
 
 
 # ------------------------------------------------------------------ AI analysis
@@ -571,28 +797,37 @@ _ANSWER_KEYS = (
 NO_ANGLE = "ไม่พบโอกาสที่ชัดเจน"
 
 
-def _clean_list(value: Any, limit: int) -> list[str]:
-    if isinstance(value, str):
-        text = value.strip()
-        parsed: Any = None
-        if text.startswith("["):  # small models often send a list written as text: "['a', 'b']"
-            try:
-                parsed = json.loads(text)
-            except ValueError:
-                try:
-                    parsed = ast.literal_eval(text)
-                except (ValueError, SyntaxError):
-                    parsed = None
-        value = parsed if isinstance(parsed, list) else re.split(r"[,\n]", text.strip("[]"))
-    items = list(value or [])
-    if len(items) == 1 and isinstance(items[0], str) and len(items[0].split()) > 1:
-        items = items[0].split()  # "กฎหมายอาญา ออนไลน์ เด็ก" sent as one tag
+def _parse_listish(text: str) -> list[Any] | None:
+    """Small models often send a list written as text: "['a', 'b']". Returns the list, or None if it is not one."""
+    if not text.startswith("["):
+        return None
+    for parse in (json.loads, ast.literal_eval):
+        try:
+            parsed = parse(text)
+        except (ValueError, SyntaxError):
+            continue
+        return parsed if isinstance(parsed, list) else None
+    return None
+
+
+def _unique_words(items: list[Any]) -> list[str]:
     out: list[str] = []
     for v in items:
         word = str(v).strip().strip("'\"").strip()
         if word and word not in out:
             out.append(word)
-    return out[:limit]
+    return out
+
+
+def _clean_list(value: Any, limit: int) -> list[str]:
+    if isinstance(value, str):
+        text = value.strip()
+        parsed = _parse_listish(text)
+        value = parsed if parsed is not None else re.split(r"[,\n]", text.strip("[]"))
+    items = list(value or [])
+    if len(items) == 1 and isinstance(items[0], str) and len(items[0].split()) > 1:
+        items = items[0].split()  # "กฎหมายอาญา ออนไลน์ เด็ก" sent as one tag
+    return _unique_words(items)[:limit]
 
 
 def _scrub(value: Any, prompt: str) -> str:
@@ -618,31 +853,33 @@ def _pick_category(value: Any, fallback: str | None) -> str | None:
     return fallback
 
 
-def analyze_item(cur, item: dict[str, Any], instructions: dict[str, Any]) -> dict[str, Any]:
+_NOT_ENOUGH_AI = "AI ไม่ตอบหรือตอบไม่ครบ จึงใช้สรุปอย่างง่ายแทน"
+
+
+def _ask_model(item: dict[str, Any], instructions: dict[str, Any]) -> tuple[dict[str, Any] | None, str | None]:
+    """Ask the model for one item. Returns (answer or None when the model gave nothing usable, problem to show or None)."""
     from .llm import llm_enabled, llm_json, wrap_doc
 
+    if not llm_enabled():
+        return None, "ยังไม่ได้เชื่อม AI จึงใช้สรุปอย่างง่าย"
+    system = instructions["instructions"] + "\n\nหมวดที่เลือกได้: " + ", ".join(CATEGORIES) + _ANSWER_KEYS
+    try:
+        out = llm_json(system, wrap_doc(f"หัวข้อ: {item['title']}\n\n{item.get('body') or item.get('summary')}", limit=5000))
+    except Exception as exc:  # llm_json already swallows; keep the desk safe regardless
+        logger.warning("desk analysis failed: %s", exc)
+        out = None
+    if not isinstance(out, dict):
+        return None, _NOT_ENOUGH_AI
+    out = {**out, "summary": _scrub(out.get("summary"), system), "business_angle": _scrub(out.get("business_angle"), system)}
+    if not out["summary"] or out["summary"] == NO_ANGLE:
+        return None, _NOT_ENOUGH_AI
+    return out, (None if out["business_angle"] else "AI ไม่ได้บอกโอกาสทางธุรกิจ")
+
+
+def analyze_item(cur, item: dict[str, Any], instructions: dict[str, Any]) -> dict[str, Any]:
     started = time.monotonic()
-    out: dict[str, Any] | None = None
-    problem = None
-    outcome = "basic"
-    if llm_enabled():
-        system = instructions["instructions"] + "\n\nหมวดที่เลือกได้: " + ", ".join(CATEGORIES) + _ANSWER_KEYS
-        try:
-            out = llm_json(system, wrap_doc(f"หัวข้อ: {item['title']}\n\n{item.get('body') or item.get('summary')}", limit=5000))
-        except Exception as exc:  # llm_json already swallows; keep the desk safe regardless
-            logger.warning("desk analysis failed: %s", exc)
-            out = None
-        if isinstance(out, dict):
-            out = {**out, "summary": _scrub(out.get("summary"), system), "business_angle": _scrub(out.get("business_angle"), system)}
-        if isinstance(out, dict) and out["summary"] and out["summary"] != NO_ANGLE:
-            outcome = "ai"
-            if not out["business_angle"]:
-                problem = "AI ไม่ได้บอกโอกาสทางธุรกิจ"
-        else:
-            problem = "AI ไม่ตอบหรือตอบไม่ครบ จึงใช้สรุปอย่างง่ายแทน"
-            out = None
-    else:
-        problem = "ยังไม่ได้เชื่อม AI จึงใช้สรุปอย่างง่าย"
+    out, problem = _ask_model(item, instructions)
+    outcome = "ai" if out is not None else "basic"
     result = basic_analysis(item) if out is None else out
     category = _pick_category(result.get("category"), item.get("category"))
     seconds = round(time.monotonic() - started, 2)

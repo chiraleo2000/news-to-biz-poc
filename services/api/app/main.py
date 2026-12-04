@@ -3,9 +3,11 @@ from __future__ import annotations
 import asyncio
 import logging
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from n2b_shared import news_desk as nd
 from n2b_shared.config import get_settings
 from n2b_shared.db import get_conn, run_migrations
 from n2b_shared.neo4j_init import init_neo4j
@@ -35,6 +37,7 @@ from .routers import (
     intelligence,
     internal_db,
     jobs,
+    mcp_keys,
     pipeline,
     sibling,
     tools,
@@ -84,22 +87,33 @@ async def lifespan(_app: FastAPI):
     except Exception as exc:
         logger.warning("Internal index backfill skipped: %s", exc)
     desk_task = asyncio.create_task(_desk_auto_import())
-    yield
-    desk_task.cancel()
+    try:
+        yield
+    finally:
+        desk_task.cancel()
 
 
 async def _desk_auto_import() -> None:
-    """Bring the four news archives into the news desk at start-up, then again every few hours."""
-    hours = get_settings().DESK_AUTO_IMPORT_HOURS
+    """Bring the four news archives into the news desk at start-up, then again every DESK_AUTO_IMPORT_HOURS."""
+    hours = float(get_settings().DESK_AUTO_IMPORT_HOURS)
+    desk.set_auto_import_schedule(hours, None, datetime.now(UTC) + timedelta(seconds=5))
     await asyncio.sleep(5)
     while True:
         try:
             results = await asyncio.to_thread(desk.import_enabled_sources)
             logger.info("News desk auto import: %s", [(r["source_key"], r["status"], r["new"]) for r in results])
+            with get_conn() as conn:
+                indexed = await asyncio.to_thread(nd.backfill_desk_tokens, conn, 500)
+            if indexed:
+                logger.info("News desk FTS tokens backfilled: %s items", indexed)
         except Exception as exc:
             logger.warning("News desk auto import failed: %s", exc)
+        now = datetime.now(UTC)
         if hours <= 0:
+            desk.set_auto_import_schedule(hours, now, None)
             return
+        next_at = now + timedelta(hours=hours)
+        desk.set_auto_import_schedule(hours, now, next_at)
         await asyncio.sleep(hours * 3600)
 
 
@@ -132,3 +146,4 @@ app.include_router(tools.router)
 app.include_router(data_management.router)
 app.include_router(intelligence.router)
 app.include_router(desk.router)
+app.include_router(mcp_keys.router)
