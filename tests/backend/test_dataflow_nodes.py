@@ -14,6 +14,7 @@ from auth_tokens import bearer
 
 API_URL = os.environ.get("API_URL", "http://api:8000")
 MCP_URL = os.environ.get("MCP_URL", "http://mcp-ingest:8101")
+SEARCH_TIMEOUT = float(os.environ.get("SEARCH_TIMEOUT", "120"))
 ADMIN = bearer("test-admin", "admin")
 AGENT = {"Authorization": "Bearer n2b_dev_agent_key_001"}
 
@@ -131,7 +132,8 @@ def test_internal_databases_are_listed_and_searchable():
     with httpx.Client(timeout=20.0) as c:
         dbs = _get(c, "/v1/internal")
         assert dbs
-        search = c.get(f"{API_URL}/v1/pipeline/search", params={"q": "Deepfake", "limit": 5}, headers=ADMIN)
+        # search reranks with the local model (LLM) and embeds the query: give it room on a laptop
+        search = c.get(f"{API_URL}/v1/pipeline/search", params={"q": "Deepfake", "limit": 5}, headers=ADMIN, timeout=SEARCH_TIMEOUT)
         assert search.status_code == 200
         body = search.json()
         assert {"chunks", "graph_nodes"} <= set(body)

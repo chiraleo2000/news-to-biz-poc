@@ -471,11 +471,23 @@ def _footprint(raw_id: str) -> dict[str, Any]:
     }
 
 
+def _settled_footprint(raw_id: str, timeout: float = 180.0, gap: float = 8.0) -> dict[str, Any]:
+    """Footprint once the background steps (graph, notes, analysis) stopped changing, so a slow local model cannot fake a change."""
+    deadline = time.time() + timeout
+    previous = _footprint(raw_id)
+    while time.time() < deadline:
+        time.sleep(gap)
+        current = _footprint(raw_id)
+        if current == previous:
+            return current
+        previous = current
+    return previous
+
 def test_ac6_sending_the_same_data_again_creates_nothing_new(client, docs):
     raw_id = docs["C"]["job"]["raw_id"]
     body = docs["C"]["body"]
     raw_total = db_one("SELECT COUNT(*) AS c FROM raw_records WHERE source_id = %s", (body["source_id"],))["c"]
-    before = _footprint(raw_id)
+    before = _settled_footprint(raw_id)
 
     same_key = client.post(f"{API}/v1/ingest/documents", headers=AGENT, json=body).json()
     assert same_key["duplicate"] is True

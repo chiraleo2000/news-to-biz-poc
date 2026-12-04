@@ -5,6 +5,7 @@ import uuid
 import httpx
 
 API_URL = os.environ.get("API_URL", "http://api:8000")
+SEARCH_TIMEOUT = float(os.environ.get("SEARCH_TIMEOUT", "120"))  # search reranks with the local LLM
 
 
 def _demo_login(client: httpx.Client, role: str) -> tuple[str, dict]:
@@ -181,7 +182,7 @@ def test_full_dataflow_step1_to_step7_and_line_webhook():
         assert steps["step7_analysis_results"] >= 1
 
         # Hybrid Knowledge & Evidence search (pgvector + Neo4j)
-        sr = client.get(f"{API_URL}/v1/pipeline/search", params={"q": "Deepfake", "limit": 5})
+        sr = client.get(f"{API_URL}/v1/pipeline/search", params={"q": "Deepfake", "limit": 5}, timeout=SEARCH_TIMEOUT)
         assert sr.status_code == 200
         sbody = sr.json()
         assert len(sbody["chunks"]) >= 1

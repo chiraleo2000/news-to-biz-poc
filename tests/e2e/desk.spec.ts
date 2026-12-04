@@ -101,8 +101,13 @@ test("user finds, filters, stars and follows news", async ({ page }) => {
   await checkWording(page, "user/news");
   await shot(page, "02-user-news");
 
+  const countLine = page.getByText(/^พบ [\d,]+ ข่าว/).first();
+  const beforeCount = await countLine.innerText();
   await page.fill('main input[placeholder^="ค้นหา"]', "หลอก");
   await page.locator("main form button[type=submit]").click();
+  const beforeTotal = beforeCount.match(/[\d,]+/)?.[0] ?? "";
+  await expect(countLine).toContainText("หลอก");
+  await expect(countLine).not.toContainText(`พบ ${beforeTotal} ข่าว`); // wait for the filtered list, not the old one
   await expect(firstNews(page)).toBeVisible();
   await shot(page, "03-user-search");
   await page.fill('main input[placeholder^="ค้นหา"]', "ข%ว");
@@ -153,6 +158,11 @@ test("user finds, filters, stars and follows news", async ({ page }) => {
   await expect(page.getByText(/เพิ่มข่าวแล้ว|มีข่าวนี้อยู่แล้ว/).first()).toBeVisible();
   await checkWording(page, "user/add");
   await shot(page, "07-user-add");
+  // a second item so the reviewer scenario can confirm one and correct the other without touching real news
+  await page.locator("main form input").first().fill(`ข่าวทดลองเพิ่มเอง ${RUN} ชิ้นที่สอง`);
+  await page.locator("main form textarea").fill("กระทรวงดิจิทัลเปิดรับฟังความเห็นแนวปฏิบัติการใช้ปัญญาประดิษฐ์ในหน่วยงานรัฐ ".repeat(4));
+  await page.getByRole("button", { name: "เพิ่มเข้าคลังข่าว" }).click();
+  await expect(page.getByText(/เพิ่มข่าวแล้ว|มีข่าวนี้อยู่แล้ว/).first()).toBeVisible();
 
   await expect(page.locator("aside")).not.toContainText("ตรวจข้อมูล");
   await expect(page.locator("aside")).not.toContainText("แหล่งข่าวและการนำเข้า");
@@ -167,6 +177,9 @@ test("reviewer checks, corrects and rates AI summaries", async ({ page }) => {
   await checkWording(page, "reviewer/review");
   await shot(page, "20-reviewer-review");
 
+  const mine = queue.filter({ hasText: `ข่าวทดลองเพิ่มเอง ${RUN}` });
+  await expect(mine.first()).toBeVisible();
+  await mine.first().click(); // only news this run added is confirmed or corrected
   const before = await queue.count();
   const titleBox = page.locator("main label", { hasText: "หัวข้อ" }).locator("input").first();
   const firstTitle = await titleBox.inputValue();
@@ -175,6 +188,8 @@ test("reviewer checks, corrects and rates AI summaries", async ({ page }) => {
   await expect(titleBox).not.toHaveValue(firstTitle); // the next news is loaded into the form
   await expect(titleBox).toBeEnabled();
 
+  await expect(mine.first()).toBeVisible();
+  await mine.first().click();
   const agency = page.locator("main label", { hasText: "หน่วยงานที่เกี่ยวข้อง" }).locator("input");
   await expect(page.getByRole("button", { name: "บันทึกการแก้ไข" })).toBeDisabled();
   await agency.fill(`หน่วยงานทดสอบ ${RUN}`);
@@ -242,6 +257,21 @@ test("narrow screen still works", async ({ page }) => {
   await shot(page, "40-tablet-news");
 });
 
+test("admin opens the ingestion console from the plan (4 channels, steps 1-7, 4 stores)", async ({ page }) => {
+  // technical screens for the person who connects data; they are allowed to use technical words, so no wording check here
+  await login(page, "admin");
+  const open = async (label: string, shotName: string, expected: RegExp) => {
+    await page.locator("aside nav button", { hasText: label }).click();
+    await expect(page.locator("main")).toContainText(expected, { timeout: 30000 });
+    await shot(page, shotName, true);
+  };
+  await open("ระบบนำเข้า 4 ช่องทาง", "50-admin-pipeline-overview", /ปลายทาง|4 ฐาน|ช่องทาง/);
+  await expect(page.locator("main")).toContainText(/MinIO|PostgreSQL|Neo4j|Obsidian/i);
+  await open("คู่มือเชื่อมข้อมูล", "51-admin-connect-guide", /ช่องทาง|คีย์|API|ส่ง/);
+  await open("การเชื่อมต่อและแหล่งข้อมูล", "52-admin-connectors", /การเชื่อมต่อ|CONN-/);
+  await open("สถานะงาน", "53-admin-jobs", /งาน|สถานะ/);
+});
+
 test("tidy: reject the news and drop the topics this run added", async ({ request }) => {
   // rejected items and removed topics disappear from every list, so the demo keeps only real data
   const login = async (role: string) => {
@@ -262,6 +292,19 @@ test("tidy: reject the news and drop the topics this run added", async ({ reques
   for (const topic of await (await request.get("/api/v1/desk/topics", { headers: user })).json()) {
     if (String(topic.name ?? "").includes(RUN)) await request.delete(`/api/v1/desk/topics/${topic.topic_id}`, { headers: user });
   }
+});
+
+test("clean screens after tidy-up (used in README)", async ({ page }) => {
+  await login(page, "reviewer");
+  await go(page, "หน้าแรก", "สวัสดี");
+  await shot(page, "60-clean-reviewer-home");
+  await go(page, "ตรวจข้อมูล");
+  await page.getByText("กำลังโหลด").first().waitFor({ state: "hidden", timeout: 15000 }).catch(() => undefined);
+  await shot(page, "61-clean-reviewer-review");
+  await go(page, "ผลสรุปของ AI");
+  await shot(page, "62-clean-reviewer-ai");
+  await go(page, "หัวข้อที่ติดตาม");
+  await shot(page, "63-clean-topics");
 });
 
 test("no leftovers, errors or tech words on any screen", () => {

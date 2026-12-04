@@ -817,7 +817,7 @@ def ai_results(
     version: int | None = None,
     limit: int = Query(30, ge=1, le=100),
 ) -> list[dict[str, Any]]:
-    where = ["TRUE"]
+    where = ["i.review_status <> 'rejected'"]  # results of news the reviewer threw out are not shown
     params: list[Any] = []
     if verdict == "unrated":
         where.append("r.verdict IS NULL")

@@ -1,8 +1,8 @@
 import React from "react";
-import { Bot, CheckSquare, Database, Home, LogOut, Newspaper, PlusCircle, Star } from "lucide-react";
+import { Activity, BookOpen, Bot, CheckSquare, Database, GitBranch, Home, LogOut, Newspaper, Plug, PlusCircle, Star } from "lucide-react";
 import { AuthUser } from "../api";
 
-export type View = "home" | "news" | "topics" | "add" | "review" | "sources" | "ai";
+export type View = "home" | "news" | "topics" | "add" | "review" | "sources" | "ai" | "pipeline" | "guide" | "connectors" | "jobs";
 
 const ROLE_WORD: Record<string, string> = {
   admin: "ผู้ดูแลระบบ",
@@ -19,6 +19,11 @@ export const NAV: { key: View; label: string; icon: React.ElementType; roles: st
   { key: "review", label: "ตรวจข้อมูล", icon: CheckSquare, roles: ["reviewer", "admin"] },
   { key: "ai", label: "ผลสรุปของ AI", icon: Bot, roles: ["reviewer", "admin"] },
   { key: "sources", label: "แหล่งข่าวและการนำเข้า", icon: Database, roles: ["admin"] },
+  // ระบบนำเข้าข้อมูลตามแผน PoC (ช่องทาง A-D, Step 1-7, ปลายทาง 4 ฐาน)
+  { key: "pipeline", label: "ระบบนำเข้า 4 ช่องทาง", icon: GitBranch, roles: ["admin"] },
+  { key: "guide", label: "คู่มือเชื่อมข้อมูล", icon: BookOpen, roles: ["admin"] },
+  { key: "connectors", label: "การเชื่อมต่อและแหล่งข้อมูล", icon: Plug, roles: ["admin"] },
+  { key: "jobs", label: "สถานะงาน", icon: Activity, roles: ["admin"] },
 ];
 
 export const Layout: React.FC<{

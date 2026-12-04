@@ -11,6 +11,10 @@ import { ReviewPage } from "./desk/pages/Review";
 import { SourcesPage } from "./desk/pages/Sources";
 import { AiQualityPage } from "./desk/pages/AiQuality";
 import { LoginPage } from "./pages/LoginPage";
+import { DashboardPage } from "./pages/DashboardPage";
+import { GuidePage } from "./pages/GuidePage";
+import { ConnectorsPage, ConnectorTab } from "./pages/ConnectorsPage";
+import { JobsPage } from "./pages/JobsPage";
 
 export default function App() {
   const [user, setUser] = useState<AuthUser | null>(() => getStoredSession()?.user ?? null);
@@ -19,6 +23,7 @@ export default function App() {
   const [filterKey, setFilterKey] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
   const [waiting, setWaiting] = useState(0);
+  const [connectorTab, setConnectorTab] = useState<ConnectorTab>("connections");
 
   useEffect(() => {
     const sess = getStoredSession();
@@ -71,6 +76,21 @@ export default function App() {
       {view === "review" && <ReviewPage user={user} onToast={onToast} onCount={setWaiting} />}
       {view === "sources" && <SourcesPage user={user} onToast={onToast} />}
       {view === "ai" && <AiQualityPage user={user} onToast={onToast} />}
+      {view === "pipeline" && (
+        <DashboardPage actor={user} onNav={(k) => go(k === "guide" ? "guide" : k === "jobs" ? "jobs" : k === "connectors" ? "connectors" : "pipeline")} />
+      )}
+      {view === "guide" && (
+        <GuidePage
+          actor={user}
+          onOpenConnectors={(tab) => {
+            setConnectorTab(tab);
+            go("connectors");
+          }}
+          onOpenJobs={() => go("jobs")}
+        />
+      )}
+      {view === "connectors" && <ConnectorsPage actor={user} initialTab={connectorTab} />}
+      {view === "jobs" && <JobsPage actor={user} />}
       <Toast text={toast} onDone={() => setToast(null)} />
     </Layout>
   );

@@ -66,3 +66,11 @@ def test_simhash_and_embeddings():
     vecs = embed_texts([t1])
     assert len(vecs) == 1
     assert len(vecs[0]) == EMBED_DIM
+
+
+def test_thai_normalize_drops_nul_bytes():
+    # a PDF with NUL bytes used to fail the whole job at the database insert
+    res = thai_normalize("รายงาน\x00ประจำปี\x00 2569", "text/plain")
+    assert "\x00" not in res["text_normalized"]
+    assert "รายงานประจำปี" in res["text_normalized"]
+

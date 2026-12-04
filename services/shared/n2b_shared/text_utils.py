@@ -103,7 +103,8 @@ def convert_be_years(text: str) -> tuple[str, list[dict[str, Any]]]:
 
 
 def thai_normalize(text: str, content_type: str = "") -> dict[str, Any]:
-    cleaned = strip_html_if_needed(text, content_type)
+    # PDFs sometimes carry NUL bytes; PostgreSQL text columns reject them, so they never reach the database
+    cleaned = strip_html_if_needed(text.replace("\x00", ""), content_type)
     cleaned = cleaned.replace("\r\n", "\n").replace("\r", "\n")
     cleaned = thai_util_normalize(cleaned)
     lines = [_WS_RE.sub(" ", line).strip() for line in cleaned.split("\n")]

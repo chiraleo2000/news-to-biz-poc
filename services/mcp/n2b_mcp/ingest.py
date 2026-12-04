@@ -43,7 +43,8 @@ def _api_headers() -> dict[str, str]:
 async def _api_request(method: str, path: str, json_body: dict[str, Any] | None = None, params: dict[str, Any] | None = None) -> dict[str, Any] | list[Any]:
     s = get_settings()
     url = f"{s.API_INTERNAL_URL.rstrip('/')}{path}"
-    async with httpx.AsyncClient(timeout=30.0) as client:
+    # search and similar tools wait on the local LLM (rerank), so allow more than the 30 s used for plain reads
+    async with httpx.AsyncClient(timeout=float(os.environ.get("MCP_API_TIMEOUT", "120"))) as client:
         resp = await client.request(method, url, json=json_body, params=params, headers=_api_headers())
         if resp.status_code >= 400:
             raise RuntimeError(f"API error {resp.status_code}: {resp.text}")
