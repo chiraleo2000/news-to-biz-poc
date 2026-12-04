@@ -57,8 +57,8 @@ _DEV_KEYS = {
 }
 
 _INSERT_USER_SQL = """
-    INSERT INTO users (user_id, email, display_name, role, password_hash, is_active)
-    VALUES (%s, %s, %s, %s, %s, TRUE)
+    INSERT INTO users (user_id, email, display_name, role, password_hash, is_active, account_status)
+    VALUES (%s, %s, %s, %s, %s, TRUE, 'active')
     ON CONFLICT (email) DO NOTHING
 """
 
@@ -402,6 +402,7 @@ def seed_defaults() -> None:
             _seed_ontology(cur)
             n_keywords = _seed_keywords(cur)
             n_records = _seed_internal_base(cur)
+            news_desk.sync_backoffice_subjects(cur)
             backfill_ownership(cur, owners)
         conn.commit()
     _project_internal_neo4j()

@@ -1,15 +1,24 @@
 from __future__ import annotations
 
 import logging
-from typing import Annotated, Any
+import re
+import uuid
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from n2b_shared.config import get_settings
 from n2b_shared.db import get_conn
-from n2b_shared.security import create_access_token, verify_password
-from pydantic import BaseModel
+from n2b_shared.security import create_access_token, hash_password, verify_password
+from pydantic import BaseModel, ConfigDict
 
-from ..auth import ActorContext, get_console_actor, record_audit_event
+from ..auth import (
+    VALID_ROLES,
+    ActorContext,
+    account_hold_detail,
+    get_console_actor,
+    record_audit_event,
+    require_admin,
+)
 
 router = APIRouter(prefix="/v1/auth", tags=["auth"])
 logger = logging.getLogger(__name__)
@@ -22,6 +31,66 @@ class LoginRequest(BaseModel):
 
 class DemoLoginRequest(BaseModel):
     role: str
+
+
+class RegisterRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    display_name: str
+    email: str
+    password: str
+
+
+class AdminCreateUser(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    display_name: str
+    email: str
+    password: str
+    role: Literal["admin", "user", "reviewer", "viewer"] = "user"
+
+
+class ApproveUser(BaseModel):
+    role: Literal["admin", "user", "reviewer", "viewer"] = "user"
+
+
+# The role that already uploads files, adds topics and requests URL sources.
+DATA_OWNER_ROLE = "user"
+_EMAIL_RE = re.compile(r"[^@\s]+@[^@\s.]+(?:\.[^@\s.]+)+")
+_DEMO_EMAIL = {
+    "admin": "admin@betimes.local",
+    "user": "user@betimes.local",
+    "reviewer": "reviewer@betimes.local",
+    "viewer": "viewer@betimes.local",
+}
+_LOGIN_SQL = """
+    SELECT user_id, email, display_name, role, is_active, account_status, password_hash
+    FROM users WHERE email = %s
+"""
+_BY_EMAIL_SQL = """
+    SELECT user_id, email, display_name, role, is_active, account_status
+    FROM users WHERE email = %s
+"""
+_INSERT_USER_SQL = """
+    INSERT INTO users (user_id, email, display_name, role, password_hash, is_active, account_status)
+    VALUES (%s, %s, %s, %s, %s, %s, %s)
+"""
+_LIST_USERS_SQL = """
+    SELECT user_id, email, display_name, role, is_active, account_status, created_at
+    FROM users
+    ORDER BY CASE account_status WHEN 'pending' THEN 0 WHEN 'rejected' THEN 2 ELSE 1 END,
+             created_at DESC
+"""
+_APPROVE_SQL = """
+    UPDATE users
+    SET role = %s, is_active = TRUE, account_status = 'active'
+    WHERE user_id = %s
+    RETURNING user_id, email, display_name, role, is_active, account_status
+"""
+_REJECT_SQL = """
+    UPDATE users
+    SET is_active = FALSE, account_status = 'rejected'
+    WHERE user_id = %s
+    RETURNING user_id, email, display_name, role, is_active, account_status
+"""
 
 
 def _build_token_response(user: dict[str, Any]) -> dict[str, Any]:
@@ -57,7 +126,7 @@ def list_demo_accounts() -> dict[str, Any]:
                 "role": "user",
                 "email": "user@betimes.local",
                 "display_name": "นิดา (ผู้ใช้งาน)",
-                "summary": "อ่านและค้นข่าว ติดตามหัวข้อที่สนใจ เพิ่มข่าวหรือเอกสาร และส่งข่าวให้ผู้ตรวจดู",
+                "summary": "อัปโหลดไฟล์ เพิ่มหัวข้อที่ติดตาม ขอเพิ่มแหล่งจากลิงก์ และส่งข่าวให้ผู้ตรวจดู",
             },
             {
                 "role": "reviewer",
@@ -89,13 +158,13 @@ def login(body: LoginRequest) -> dict[str, Any]:
     email_norm = body.email.strip().lower()
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute(
-                "SELECT user_id, email, display_name, role, password_hash, is_active FROM users WHERE email = %s",
-                (email_norm,),
-            )
+            cur.execute(_LOGIN_SQL, (email_norm,))
             user = cur.fetchone()
-        if not user or not user["is_active"] or not verify_password(body.password, user["password_hash"]):
+        if not user or not verify_password(body.password, user["password_hash"]):
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="อีเมลหรือรหัสผ่านไม่ถูกต้อง")
+        hold = account_hold_detail(user.get("account_status"), bool(user["is_active"]))
+        if hold:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=hold)
         record_audit_event(
             conn,
             actor=user["email"],
@@ -128,8 +197,12 @@ def demo_login(body: DemoLoginRequest) -> dict[str, Any]:
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT user_id, email, display_name, role, is_active FROM users WHERE role = %s AND is_active = TRUE ORDER BY user_id ASC LIMIT 1",
-                (role_norm,),
+                """
+                SELECT user_id, email, display_name, role, is_active, account_status
+                FROM users
+                WHERE email = %s AND role = %s AND is_active = TRUE AND account_status = 'active'
+                """,
+                (_DEMO_EMAIL[role_norm], role_norm),
             )
             user = cur.fetchone()
         if not user:
@@ -155,3 +228,226 @@ def get_me(actor: Annotated[ActorContext, Depends(get_console_actor)]) -> dict[s
         "display_name": actor.display_name,
         "role": actor.role,
     }
+
+
+def _clean_email(email: str) -> str:
+    cleaned = email.strip().lower()
+    if not _EMAIL_RE.fullmatch(cleaned) or len(cleaned) > 200:
+        raise HTTPException(status_code=400, detail="กรอกอีเมลให้ถูกต้อง เช่น name@company.com")
+    return cleaned
+
+
+def _clean_name(name: str) -> str:
+    cleaned = name.strip()
+    if not cleaned or len(cleaned) > 80:
+        raise HTTPException(status_code=400, detail="กรอกชื่อที่ต้องการให้แสดง ความยาวไม่เกิน 80 ตัวอักษร")
+    return cleaned
+
+
+def _clean_password(password: str) -> str:
+    if len(password) < 8:
+        raise HTTPException(status_code=400, detail="รหัสผ่านต้องมีอย่างน้อย 8 ตัวอักษร")
+    if len(password) > 200:
+        raise HTTPException(status_code=400, detail="รหัสผ่านยาวเกินไป")
+    return password
+
+
+def _email_taken_message(account_status: str | None) -> str:
+    if account_status == "pending":
+        return "อีเมลนี้สมัครไว้แล้ว และกำลังรอผู้ดูแลระบบอนุมัติ"
+    if account_status == "rejected":
+        return "อีเมลนี้ไม่ได้รับอนุมัติ หากต้องการใช้ใหม่ ให้ติดต่อผู้ดูแลระบบ"
+    return "อีเมลนี้มีบัญชีอยู่แล้ว ลองเข้าสู่ระบบ"
+
+
+def _public_user(row: dict[str, Any]) -> dict[str, Any]:
+    created = row.get("created_at")
+    body = {
+        "user_id": row["user_id"],
+        "email": row["email"],
+        "display_name": row["display_name"],
+        "role": row["role"],
+        "is_active": bool(row["is_active"]),
+        "account_status": row.get("account_status") or "active",
+    }
+    if created is not None:
+        body["created_at"] = created.isoformat() if hasattr(created, "isoformat") else str(created)
+    return body
+
+
+def _insert_user(cur, *, email: str, name: str, password: str, role: str, active: bool, account_status: str) -> dict[str, Any]:
+    if role not in VALID_ROLES:
+        raise HTTPException(status_code=400, detail="เลือกบทบาทไม่ถูกต้อง")
+    cur.execute(_BY_EMAIL_SQL, (email,))
+    existing = cur.fetchone()
+    if existing:
+        raise HTTPException(status_code=409, detail=_email_taken_message(existing.get("account_status")))
+    user_id = "USR-" + uuid.uuid4().hex[:8].upper()
+    cur.execute(
+        _INSERT_USER_SQL,
+        (user_id, email, name, role, hash_password(password), active, account_status),
+    )
+    return {
+        "user_id": user_id,
+        "email": email,
+        "display_name": name,
+        "role": role,
+        "is_active": active,
+        "account_status": account_status,
+    }
+
+
+@router.post(
+    "/register",
+    status_code=status.HTTP_201_CREATED,
+    responses={
+        400: {"description": "ชื่อ อีเมล หรือรหัสผ่านไม่ถูกต้อง"},
+        409: {"description": "อีเมลนี้มีบัญชีอยู่แล้ว"},
+    },
+)
+def register(body: RegisterRequest) -> dict[str, Any]:
+    """Create a data-owner account that cannot sign in until an admin approves it."""
+    email = _clean_email(body.email)
+    name = _clean_name(body.display_name)
+    password = _clean_password(body.password)
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            created = _insert_user(
+                cur,
+                email=email,
+                name=name,
+                password=password,
+                role=DATA_OWNER_ROLE,
+                active=False,
+                account_status="pending",
+            )
+        record_audit_event(
+            conn,
+            actor=email,
+            role=DATA_OWNER_ROLE,
+            action="user_register",
+            target=created["user_id"],
+            after_state={"account_status": "pending", "role": DATA_OWNER_ROLE},
+        )
+        conn.commit()
+    return {
+        "account_status": "pending",
+        "email": email,
+        "display_name": name,
+        "message": "สร้างบัญชีแล้ว กำลังรอผู้ดูแลระบบอนุมัติ คุณยังเข้าใช้งานไม่ได้",
+    }
+
+
+@router.get("/users")
+def list_users(_actor: Annotated[ActorContext, Depends(require_admin)]) -> list[dict[str, Any]]:
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute(_LIST_USERS_SQL)
+        return [_public_user(row) for row in cur.fetchall()]
+
+
+@router.post(
+    "/users",
+    status_code=status.HTTP_201_CREATED,
+    responses={
+        400: {"description": "ชื่อ อีเมล รหัสผ่าน หรือบทบาทไม่ถูกต้อง"},
+        409: {"description": "อีเมลนี้มีบัญชีอยู่แล้ว"},
+    },
+)
+def create_user(
+    body: AdminCreateUser,
+    actor: Annotated[ActorContext, Depends(require_admin)],
+) -> dict[str, Any]:
+    """Admin adds someone who can sign in immediately, as a data owner unless another role is chosen."""
+    email = _clean_email(body.email)
+    name = _clean_name(body.display_name)
+    password = _clean_password(body.password)
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            created = _insert_user(
+                cur,
+                email=email,
+                name=name,
+                password=password,
+                role=body.role,
+                active=True,
+                account_status="active",
+            )
+        record_audit_event(
+            conn,
+            actor=actor.email or actor.actor,
+            role=actor.role,
+            action="admin_create_user",
+            target=created["user_id"],
+            after_state={"role": body.role, "account_status": "active"},
+        )
+        conn.commit()
+    return _public_user(created)
+
+
+def _guard_self(actor: ActorContext, user_id: str) -> None:
+    if actor.user_id == user_id:
+        raise HTTPException(status_code=400, detail="ไม่สามารถเปลี่ยนสถานะบัญชีของตัวเองได้")
+
+
+@router.post(
+    "/users/{user_id}/approve",
+    responses={
+        400: {"description": "เปลี่ยนสถานะบัญชีตัวเอง หรือเลือกบทบาทไม่ถูกต้อง"},
+        404: {"description": "ไม่พบบัญชีนี้"},
+    },
+)
+def approve_user(
+    user_id: str,
+    actor: Annotated[ActorContext, Depends(require_admin)],
+    body: ApproveUser | None = None,
+) -> dict[str, Any]:
+    _guard_self(actor, user_id)
+    role = (body.role if body else None) or DATA_OWNER_ROLE
+    if role not in VALID_ROLES:
+        raise HTTPException(status_code=400, detail="เลือกบทบาทไม่ถูกต้อง")
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(_APPROVE_SQL, (role, user_id))
+            updated = cur.fetchone()
+        if not updated:
+            raise HTTPException(status_code=404, detail="ไม่พบบัญชีนี้")
+        record_audit_event(
+            conn,
+            actor=actor.email or actor.actor,
+            role=actor.role,
+            action="user_approve",
+            target=user_id,
+            after_state={"role": role, "account_status": "active"},
+        )
+        conn.commit()
+    return _public_user(updated)
+
+
+@router.post(
+    "/users/{user_id}/reject",
+    responses={
+        400: {"description": "เปลี่ยนสถานะบัญชีตัวเองไม่ได้"},
+        404: {"description": "ไม่พบบัญชีนี้"},
+    },
+)
+def reject_user(
+    user_id: str,
+    actor: Annotated[ActorContext, Depends(require_admin)],
+) -> dict[str, Any]:
+    _guard_self(actor, user_id)
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(_REJECT_SQL, (user_id,))
+            updated = cur.fetchone()
+        if not updated:
+            raise HTTPException(status_code=404, detail="ไม่พบบัญชีนี้")
+        record_audit_event(
+            conn,
+            actor=actor.email or actor.actor,
+            role=actor.role,
+            action="user_reject",
+            target=user_id,
+            after_state={"account_status": "rejected"},
+        )
+        conn.commit()
+    return _public_user(updated)

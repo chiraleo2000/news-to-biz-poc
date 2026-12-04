@@ -78,7 +78,7 @@ export const AddNewsPage: React.FC<{
   };
 
   return (
-    <Page title="เพิ่มข่าวหรือเอกสาร" hint="กรอกหัวข้อ เนื้อหาหรือไฟล์ แล้วเลือกกลุ่มเพื่อจัดเก็บลงคลังข่าว">
+    <Page title="เพิ่มข่าวหรือเอกสาร" hint="วางเนื้อหา ใส่ลิงก์ หรืออัปโหลดไฟล์ แล้วเลือกกลุ่ม รายการจะเข้าคลังข่าว จากนั้นเปิดดูได้ที่คลังข่าว">
       <Card className="max-w-3xl p-5">
         <div className="mb-4 flex gap-1 border-b border-slate-200">
           {(

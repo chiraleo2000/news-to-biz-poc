@@ -44,13 +44,23 @@ export const LoginPage: React.FC<{ onAuthenticated: (user: AuthUser) => void }> 
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email, password }),
       });
+      const body = (await resp.json()) as { detail?: unknown } & Partial<LoginResponse>;
       if (!resp.ok) {
-        const err = (await resp.json()) as { detail?: string };
-        throw new Error(err.detail || "เข้าสู่ระบบไม่สำเร็จ");
+        const detail = body.detail;
+        if (detail && typeof detail === "object") {
+          const hold = detail as { code?: string; message?: string };
+          if (hold.code === "pending_approval") {
+            const note = hold.message || "";
+            window.location.hash = `#/pending?email=${encodeURIComponent(email.trim())}&note=${encodeURIComponent(note)}`;
+            return;
+          }
+          throw new Error(hold.message || "เข้าสู่ระบบไม่สำเร็จ");
+        }
+        throw new Error(typeof detail === "string" ? detail : "อีเมลหรือรหัสผ่านไม่ถูกต้อง");
       }
-      const data = (await resp.json()) as LoginResponse;
-      storeSession(data.access_token, data.user);
-      onAuthenticated(data.user);
+      if (!body.access_token || !body.user) throw new Error("เข้าสู่ระบบไม่สำเร็จ");
+      storeSession(body.access_token, body.user);
+      onAuthenticated(body.user);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "เข้าสู่ระบบไม่สำเร็จ");
     } finally {
@@ -101,21 +111,27 @@ export const LoginPage: React.FC<{ onAuthenticated: (user: AuthUser) => void }> 
               <p className="text-[13px] text-slate-500">ข่าว นโยบาย และกฎหมาย ในที่เดียว</p>
             </div>
           </div>
-          <h2 className="mb-4 text-[15px] font-semibold text-slate-900">เข้าสู่ระบบ</h2>
+          <h2 className="mb-1 text-[15px] font-semibold text-slate-900">เข้าสู่ระบบ</h2>
+          <p className="mb-4 text-[13px] text-slate-500">ใช้อีเมลและรหัสผ่านที่ได้รับอนุมัติแล้ว</p>
           {error && <div className="mb-4 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[13px] text-rose-800">{error}</div>}
           <form onSubmit={(e) => void handlePasswordLogin(e)} className="space-y-4">
             <div>
               <label htmlFor="login-email" className="mb-1 block text-[13px] text-slate-700">อีเมล</label>
-              <input id="login-email" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} className="f-input !py-2" />
+              <input id="login-email" type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} className="f-input !py-2" placeholder="name@company.com" />
             </div>
             <div>
               <label htmlFor="login-password" className="mb-1 block text-[13px] text-slate-700">รหัสผ่าน</label>
-              <input id="login-password" type="password" required value={password} onChange={(e) => setPassword(e.target.value)} className="f-input !py-2" />
+              <input id="login-password" type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} className="f-input !py-2" />
             </div>
             <button type="submit" disabled={loading} data-testid="login-submit-btn" className="f-btn-primary w-full !py-2.5">
-              <Lock className="h-4 w-4" /> เข้าสู่ระบบ
+              <Lock className="h-4 w-4" /> {loading ? "กำลังเข้าสู่ระบบ…" : "เข้าสู่ระบบ"}
             </button>
           </form>
+          <p className="mt-4 text-center text-[13px] text-slate-600">
+            ยังไม่มีบัญชี?{" "}
+            <a href="#/register" className="font-medium text-[#0F6CBD] hover:underline" data-testid="register-link">สมัครใช้งาน</a>
+          </p>
+          <p className="mt-1 text-center text-[12px] text-slate-500">หลังสมัคร ผู้ดูแลระบบต้องอนุมัติก่อน จึงจะเข้าห้องข่าวได้</p>
         </div>
 
         <div className="rounded-2xl border border-slate-200 bg-white p-8 lg:col-span-3">

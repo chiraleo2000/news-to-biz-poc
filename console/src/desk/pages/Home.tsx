@@ -27,6 +27,17 @@ export const HomePage: React.FC<{
 
   return (
     <Page title={`สวัสดี ${user.display_name}`} hint={`ข่าวล่าสุดในระบบ ${thaiDate(data.newest)}`}>
+      {user.role === "user" && (
+        <Card className="mb-5 p-4">
+          <div className="text-[15px] font-medium text-slate-900">เริ่มดูแลข้อมูลของคุณ</div>
+          <p className="mt-1 text-[13px] text-slate-500">สามอย่างที่เจ้าของข้อมูลทำได้จากเมนูซ้าย</p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button type="button" className="f-btn-primary" onClick={() => onView("add")}>อัปโหลดไฟล์หรือเพิ่มข่าว</button>
+            <button type="button" className="f-btn" onClick={() => onView("topics")}>เพิ่มหัวข้อที่ติดตาม</button>
+            <button type="button" className="f-btn" onClick={() => onView("urls")}>เพิ่มแหล่งจากลิงก์</button>
+          </div>
+        </Card>
+      )}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Stat label="ข่าวทั้งหมด" value={data.total.toLocaleString("th-TH")} onClick={() => onView("news")} />
         <Stat label="แหล่งข่าว" value={data.sources.filter((s) => s.total > 0).length} note="ไทยและต่างประเทศ" />

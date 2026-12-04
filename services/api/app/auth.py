@@ -9,8 +9,8 @@ from n2b_shared.db import fetch_count, get_conn
 from n2b_shared.security import decode_access_token
 from psycopg.types.json import Jsonb
 
-
 VALID_ROLES = ("admin", "user", "reviewer", "viewer")
+INVALID_CREDENTIAL_DETAIL = "Invalid token"
 
 
 def hash_api_key(raw_key: str) -> str:
@@ -78,6 +78,36 @@ def _extract_bearer(authorization: str | None) -> str | None:
     return parts[1].strip()
 
 
+def account_hold_detail(account_status: str | None, is_active: bool) -> dict[str, str] | None:
+    """Why a signed-in person still cannot use the desk. None means the account is active."""
+    status_name = (account_status or ("active" if is_active else "rejected")).strip().lower()
+    if status_name == "active" and is_active:
+        return None
+    if status_name == "pending":
+        return {
+            "code": "pending_approval",
+            "message": "บัญชีนี้สร้างแล้ว และกำลังรอผู้ดูแลระบบอนุมัติ คุณยังเข้าห้องข่าวไม่ได้",
+        }
+    return {
+        "code": "account_rejected",
+        "message": "บัญชีนี้ยังไม่ได้รับอนุมัติ หากต้องการใช้งาน ให้ติดต่อผู้ดูแลระบบ",
+    }
+
+
+def _lookup_user(user_id: str | None) -> dict | None:
+    if not user_id:
+        return None
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT user_id, email, display_name, role, is_active, account_status
+            FROM users WHERE user_id = %s
+            """,
+            (user_id,),
+        )
+        return cur.fetchone()
+
+
 def _resolve_jwt_actor(token: str) -> ActorContext | None:
     if "." not in token:
         return None
@@ -85,8 +115,25 @@ def _resolve_jwt_actor(token: str) -> ActorContext | None:
         claims = decode_access_token(token)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
+    # A real account's row wins over the token, so a pending user or a forged role cannot slip through.
+    # Tokens with no matching row stay as signed (the automated suite uses those).
+    row = _lookup_user(str(claims.get("sub") or ""))
+    if row is not None:
+        hold = account_hold_detail(row.get("account_status"), bool(row["is_active"]))
+        if hold:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=hold)
+        if row["role"] not in VALID_ROLES:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=INVALID_CREDENTIAL_DETAIL)
+        return ActorContext(
+            actor=row["email"] or row["user_id"],
+            role=row["role"],
+            channel="console",
+            user_id=row["user_id"],
+            email=row["email"],
+            display_name=row["display_name"],
+        )
     if claims.get("role") not in VALID_ROLES:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=INVALID_CREDENTIAL_DETAIL)
     return ActorContext(
         actor=claims.get("email") or claims.get("sub") or "user",
         role=claims.get("role", "viewer"),
@@ -120,7 +167,7 @@ def get_console_actor(
             jwt_actor = _resolve_jwt_actor(token)
             if jwt_actor:
                 return jwt_actor
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=INVALID_CREDENTIAL_DETAIL)
         return _verify_api_key(token)
 
     if not (x_n2b_actor or x_n2b_role):

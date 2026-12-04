@@ -104,15 +104,24 @@ export const Toast: React.FC<{ text: string | null; onDone: () => void }> = ({ t
 export const Drawer: React.FC<{ open: boolean; onClose: () => void; children: React.ReactNode }> = ({ open, onClose, children }) => {
   const ref = useRef<HTMLDialogElement>(null);
   const onCloseRef = useRef(onClose);
+  const closingByProp = useRef(false);
   onCloseRef.current = onClose;
 
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const handleClose = () => onCloseRef.current();
+    const handleClose = () => {
+      if (!closingByProp.current) onCloseRef.current();
+    };
+    // Escape closes a modal dialog natively and fires "close"; a click on the dimmed backdrop lands on the dialog itself.
+    const handleBackdropClick = (event: MouseEvent) => {
+      if (event.target === el) onCloseRef.current();
+    };
     el.addEventListener("close", handleClose);
+    el.addEventListener("click", handleBackdropClick);
     return () => {
       el.removeEventListener("close", handleClose);
+      el.removeEventListener("click", handleBackdropClick);
       if (el.open) el.close();
     };
   }, []);
@@ -123,16 +132,15 @@ export const Drawer: React.FC<{ open: boolean; onClose: () => void; children: Re
     if (open) {
       if (!el.open) el.showModal();
     } else if (el.open) {
+      closingByProp.current = true;
       el.close();
+      closingByProp.current = false;
     }
   }, [open]);
 
   return (
-    <dialog ref={ref} className="desk-drawer" aria-label="รายละเอียด" onClick={onClose}>
-      <div
-        className="relative h-full w-full max-w-2xl overflow-y-auto bg-white shadow-drawer"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <dialog ref={ref} className="desk-drawer" aria-label="รายละเอียด" aria-modal="true">
+      <div className="relative h-full w-full max-w-2xl overflow-y-auto bg-white shadow-drawer">
         <button type="button" onClick={onClose} className="absolute right-4 top-4 rounded-md p-1.5 text-slate-500 hover:bg-slate-100" aria-label="ปิด">
           <X className="h-5 w-5" />
         </button>

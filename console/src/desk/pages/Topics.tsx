@@ -75,7 +75,7 @@ export const TopicsPage: React.FC<{
   return (
     <Page
       title="หัวข้อที่ติดตาม"
-      hint="ตั้งเรื่องที่สนใจและจัดกลุ่มให้เป็นระเบียบ ระบบจะรวมข่าวที่ตรงกันให้ทันที"
+      hint="ตั้งชื่อหัวข้อและคำที่ต้องการติดตาม แล้วกดบันทึก ระบบจะรวบรวมข่าวที่ตรงกันให้ทันที"
       actions={
         <button type="button" className="f-btn" onClick={() => setManageGroups((v) => !v)}>
           <FolderCog className="h-4 w-4" /> จัดการกลุ่ม
