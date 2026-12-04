@@ -1,0 +1,25 @@
+# Local HTTPS for the PoC mockup (compose profile "https").
+# TLS is issued by Caddy's internal CA (tls internal) - no domain / ACME needed.
+# Trust the root once with scripts/https_trust_caddy_root.ps1 to remove the browser warning.
+{
+	auto_https disable_redirects
+	# Browsers send no SNI for https://127.0.0.1:<port>; serve the 127.0.0.1 (IP SAN) cert in that case.
+	default_sni 127.0.0.1
+}
+
+localhost, 127.0.0.1 {
+	tls internal
+
+	encode zstd gzip
+
+	# Console (nginx :8080) already serves the SPA and proxies /api/ -> api and /s3/ -> minio,
+	# so everything stays same-origin (no CORS changes required).
+	reverse_proxy console:8080 {
+		# flush immediately so streaming / SSE responses and large uploads are not buffered
+		flush_interval -1
+	}
+
+	request_body {
+		max_size 100MB
+	}
+}
