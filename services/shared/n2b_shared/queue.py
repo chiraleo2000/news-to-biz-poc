@@ -63,5 +63,34 @@ def xreadgroup_json(
     return items
 
 
+def xautoclaim_json(
+    r: redis.Redis,
+    stream: str,
+    group: str,
+    consumer: str,
+    min_idle_ms: int = 60_000,
+    count: int = 10,
+) -> list[tuple[str, dict[str, Any]]]:
+    resp = cast(
+        list[Any],
+        r.xautoclaim(
+            name=stream,
+            groupname=group,
+            consumername=consumer,
+            min_idle_time=min_idle_ms,
+            start_id="0-0",
+            count=count,
+        ),
+    )
+    entries = resp[1] if len(resp) > 1 and resp[1] else []
+    items: list[tuple[str, dict[str, Any]]] = []
+    for msg_id, fields in entries:
+        if not fields:
+            continue
+        raw = fields.get("data", "{}")
+        items.append((msg_id, json.loads(raw)))
+    return items
+
+
 def xack(r: redis.Redis, stream: str, group: str, msg_id: str) -> int:
     return r.xack(stream, group, msg_id)

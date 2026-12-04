@@ -231,15 +231,16 @@ def list_news(
             where.append("NOT COALESCE(m.hidden, FALSE)")
         clause = " AND ".join(where)
         base = f"FROM desk_items i LEFT JOIN desk_marks m ON m.item_id = i.item_id AND m.user_email = %s WHERE {clause}"
-        cur.execute(f"SELECT COUNT(*) AS n {base}", params)  # noqa: S608 - clause built from constants
-        total = int((cur.fetchone() or {}).get("n") or 0)
         cur.execute(f"SELECT i.source_key, COUNT(*) AS n {base} GROUP BY i.source_key", params)  # noqa: S608
         by_source = {r["source_key"]: int(r["n"]) for r in cur.fetchall()}
-        cur.execute(
-            f"SELECT i.*, m.starred, m.hidden {base} ORDER BY i.published_at DESC NULLS LAST, i.item_id LIMIT %s OFFSET %s",  # noqa: S608
-            [*params, size, (page - 1) * size],
-        )
-        items = [_card(r) for r in cur.fetchall()]
+        total = sum(by_source.values())
+        items: list[dict[str, Any]] = []
+        if total > 0:
+            cur.execute(
+                f"SELECT i.*, m.starred, m.hidden {base} ORDER BY i.published_at DESC NULLS LAST, i.item_id LIMIT %s OFFSET %s",  # noqa: S608
+                [*params, size, (page - 1) * size],
+            )
+            items = [_card(r) for r in cur.fetchall()]
     return {"items": items, "total": total, "page": page, "size": size, "by_source": by_source}
 
 

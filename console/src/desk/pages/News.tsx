@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Search, Star } from "lucide-react";
 import { AuthUser } from "../../api";
 import { CATEGORIES, NewsPage as NewsResult, Topic, desk, attempt } from "../api";
@@ -57,9 +57,18 @@ export const NewsPage: React.FC<{ user: AuthUser; initial?: NewsFilters; onToast
     [q, sources, category, days, importantOnly, starred, showHidden, topicId, page]
   );
 
+  const loadSeq = useRef(0);
   const load = useCallback(() => {
+    const seq = ++loadSeq.current;
     setError(null);
-    desk.news(user, params).then(setData).catch((e) => setError(e instanceof Error ? e.message : "โหลดไม่ได้"));
+    desk
+      .news(user, params)
+      .then((res) => {
+        if (seq === loadSeq.current) setData(res);
+      })
+      .catch((e) => {
+        if (seq === loadSeq.current) setError(e instanceof Error ? e.message : "โหลดไม่ได้");
+      });
   }, [user, params]);
   useEffect(load, [load]);
 

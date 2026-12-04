@@ -115,7 +115,7 @@ def _upload_file(client: httpx.Client, path: Path, content_type: str, doc_type: 
     req.raise_for_status()
     req_body = req.json()
     if req_body["duplicate"]:
-        return {"duplicate": True, "state": "duplicate"}
+        return {"duplicate": True, "state": "duplicate", "raw_id": req_body.get("existing_raw_id")}
 
     put_resp = client.put(req_body["upload_url"], content=data, headers={"Content-Type": content_type})
     assert put_resp.status_code in (200, 204)

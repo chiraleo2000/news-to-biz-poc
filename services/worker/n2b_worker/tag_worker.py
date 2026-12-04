@@ -26,6 +26,7 @@ from n2b_shared.queue import (
     get_redis,
     xack,
     xadd_json,
+    xautoclaim_json,
     xreadgroup_json,
 )
 from psycopg.types.json import Jsonb
@@ -404,10 +405,16 @@ def main() -> None:
     consumer = f"tag-{uuid.uuid4().hex[:6]}"
     logger.info("worker-tag listening on %s (%s)", STREAM_TAG, consumer)
     last_round = {"expand": time.time(), "organize": time.time()}
+    last_reclaim = time.monotonic() - 30.0
 
     while True:
         try:
-            entries = xreadgroup_json(r, STREAM_TAG, GROUP_TAG, consumer, count=10, block_ms=2000)
+            now = time.monotonic()
+            reclaimed: list[tuple[str, dict[str, Any]]] = []
+            if now - last_reclaim >= 30.0:
+                last_reclaim = now
+                reclaimed = xautoclaim_json(r, STREAM_TAG, GROUP_TAG, consumer, count=10)
+            entries = reclaimed + xreadgroup_json(r, STREAM_TAG, GROUP_TAG, consumer, count=10, block_ms=2000)
             for msg_id, data in entries:
                 try:
                     _process_tag(data, r)

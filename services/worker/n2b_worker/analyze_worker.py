@@ -22,6 +22,7 @@ from n2b_shared.queue import (
     get_redis,
     xack,
     xadd_json,
+    xautoclaim_json,
     xreadgroup_json,
 )
 from n2b_shared.retrieval import internal_search
@@ -1000,11 +1001,18 @@ def main() -> None:
         ensure_group(r, st, GROUP_ANALYZE)
     consumer = f"analyze-{uuid.uuid4().hex[:6]}"
     logger.info("worker-analyze listening on Step 4-8 streams (%s)", consumer)
+    last_reclaim = time.monotonic() - 30.0
 
     while True:
         try:
+            now = time.monotonic()
+            do_reclaim = now - last_reclaim >= 30.0
+            if do_reclaim:
+                last_reclaim = now
             for st in streams:
-                entries = xreadgroup_json(r, st, GROUP_ANALYZE, consumer, count=5, block_ms=400)
+                entries = (
+                    xautoclaim_json(r, st, GROUP_ANALYZE, consumer, count=5) if do_reclaim else []
+                ) + xreadgroup_json(r, st, GROUP_ANALYZE, consumer, count=5, block_ms=400)
                 for msg_id, data in entries:
                     raw_id = data.get("raw_id")
                     try:

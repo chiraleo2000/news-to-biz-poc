@@ -22,6 +22,7 @@ from n2b_shared.queue import (
     get_redis,
     xack,
     xadd_json,
+    xautoclaim_json,
     xreadgroup_json,
 )
 from n2b_shared.storage import ensure_buckets, get_bytes, put_bytes, put_json
@@ -458,10 +459,16 @@ def main() -> None:
     ensure_group(r, STREAM_TAG, GROUP_TAG)
     consumer = f"ingest-{uuid.uuid4().hex[:6]}"
     logger.info("worker-ingest listening on %s (%s)", STREAM_INGEST, consumer)
+    last_reclaim = time.monotonic() - 30.0
 
     while True:
         try:
-            entries = xreadgroup_json(r, STREAM_INGEST, GROUP_INGEST, consumer, count=5, block_ms=2000)
+            now = time.monotonic()
+            reclaimed: list[tuple[str, dict[str, Any]]] = []
+            if now - last_reclaim >= 30.0:
+                last_reclaim = now
+                reclaimed = xautoclaim_json(r, STREAM_INGEST, GROUP_INGEST, consumer, count=5)
+            entries = reclaimed + xreadgroup_json(r, STREAM_INGEST, GROUP_INGEST, consumer, count=5, block_ms=2000)
             for msg_id, data in entries:
                 _handle_one_entry(r, msg_id, data)
         except Exception:

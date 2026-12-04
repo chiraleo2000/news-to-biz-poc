@@ -16,6 +16,7 @@ import hashlib
 import html
 import json
 import logging
+import os
 import re
 import time
 import uuid
@@ -190,10 +191,11 @@ def _dated_files(folder: Path, kind: str) -> list[tuple[str, Path]]:
     if not folder.is_dir():
         return []
     out = []
-    for p in folder.iterdir():
-        m = DATE_FILE_RE.match(p.name)
-        if p.is_file() and m and m.group(2) == kind:
-            out.append((m.group(1), p))
+    with os.scandir(folder) as it:
+        for entry in it:
+            m = DATE_FILE_RE.match(entry.name)
+            if m and m.group(2) == kind and entry.is_file():
+                out.append((m.group(1), Path(entry.path)))
     return sorted(out)
 
 
@@ -203,9 +205,10 @@ def source_files(key: str) -> list[tuple[str, Path]]:
         files = _dated_files(root / "ai/data", "news")
         doc_root = root / "ai/Document"
         if doc_root.is_dir():
-            for d in sorted(doc_root.iterdir()):
-                if d.is_dir():
-                    files += _dated_files(d, "news")
+            with os.scandir(doc_root) as it:
+                dirs = sorted(entry.path for entry in it if entry.is_dir())
+            for d in dirs:
+                files += _dated_files(Path(d), "news")
         return files
     if key == "gov":
         return _dated_files(root / "gov/data", "news")
@@ -217,7 +220,14 @@ def source_files(key: str) -> list[tuple[str, Path]]:
         base = root / "tech-law/data"
         if not base.is_dir():
             return []
-        return sorted((d.name, d / "content.json") for d in base.iterdir() if (d / "content.json").is_file())
+        out = []
+        with os.scandir(base) as it:
+            for entry in it:
+                if entry.is_dir():
+                    content = Path(entry.path) / "content.json"
+                    if content.is_file():
+                        out.append((entry.name, content))
+        return sorted(out)
     return []
 
 

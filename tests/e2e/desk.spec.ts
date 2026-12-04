@@ -26,7 +26,9 @@ const shot = async (page: Page, name: string, fullPage = false) => {
 
 /** Checks the parts of the screen we write ourselves (menu, headings, hints, buttons); news text is left alone. */
 const checkWording = async (page: Page, where: string) => {
-  const chrome = await page.locator("aside, main h1, main h1 + p, main h2, main button, main label").allInnerTexts();
+  const chrome = await page
+    .locator("aside, main h1, main h1 + p, main h2, main button:not(.min-w-0):not(.lg\\:col-span-2 > button), main label")
+    .allInnerTexts();
   for (const t of chrome) {
     if (TECH_WORDS.test(t)) problems.push(`${where}: technical word on screen -> "${t.trim().slice(0, 80)}"`);
   }
