@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import sys
 import time
 import zipfile
@@ -20,6 +21,21 @@ from pathlib import Path
 
 TODAY = os.environ.get("FRESH_DATE") or date.today().isoformat()
 TAG = os.environ.get("FRESH_TAG") or time.strftime("%m%d%H%M%S")
+
+NOVEL_FILE = "19_novel_topic_{tag}.md"
+NOVEL_FOLLOWUP_FILE = "20_novel_followup_{tag}.md"
+_CONSONANTS = "bdfgklmnprstvz"
+_VOWELS = "aeiou"
+
+
+def novel_words(count: int) -> list[str]:
+    """Pronounceable pseudo-words drawn from the OS random source, so every run gets vocabulary no earlier run has.
+
+    The Step 6 "already known" check compares a document with everything stored before it. The Thai fixtures above only
+    differ by the run tag, so a long-lived stack reads them as repeats; a body made of fresh words cannot match them.
+    """
+    rng = random.SystemRandom()
+    return ["".join(rng.choice(_CONSONANTS) + rng.choice(_VOWELS) for _ in range(4)) for _ in range(count)]
 
 
 def _docx_bytes(paragraphs: list[str]) -> bytes:
@@ -218,6 +234,17 @@ def build() -> tuple[dict[str, bytes], list[dict[str, str]]]:
         "AI Gateway and cybersecurity SOC services; analysts expect 22 percent growth in 2027.",
         kind="text", expect="stored", bucket="market",
     )
+    # A first-of-kind story (vocabulary never seen before) and a follow-up that repeats it: Step 6 must call the first one
+    # new and the second one known, whatever else the long-lived stack already stores.
+    story = " ".join(novel_words(60))
+    novel_body = (
+        f"# {' '.join(novel_words(5))} Deepfake SOC ({t})\n\n"
+        f"วันที่ {TODAY} สกมช. รายงาน Deepfake และ SOC {story}\n"
+    )
+    add(NOVEL_FILE.format(tag=t), novel_body, kind="markdown", expect="stored", bucket="news",
+        note="unique vocabulary every run → never 'known' at Step 6")
+    add(NOVEL_FOLLOWUP_FILE.format(tag=t), novel_body + "ติดตามผลเพิ่มเติมจากรายงานเดิม\n", kind="markdown", expect="stored",
+        bucket="news", note="near copy of 19 uploaded after it → 'known' at Step 6")
     add(f"16_corrupt_{t}.pdf", b"%PDF-1.4\n\x00\x01\x02 not really a pdf \xff\xfe" + os.urandom(64), kind="corrupt-pdf",
         expect="fail", bucket="news", note="parser failure must be reported, not crash the worker")
     return files, manifest

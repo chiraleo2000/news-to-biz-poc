@@ -110,12 +110,14 @@ flowchart LR
 | Backend ชุดเป้าหมาย (อนุมัติบัญชี, ห้องข่าว unit/API, MCP, จัดกลุ่ม, auth, stage 2) | **66 ผ่านจาก 66** (109.28 วินาที) | `test_account_approval.py`, `test_news_desk_unit.py`, `test_news_desk_api.py`, `test_mcp_gateway.py`, `test_desk_groups.py`, `test_auth_hardening.py`, `test_stage2_workflow.py` |
 | Playwright ห้องข่าว + อนุมัติบัญชี + Dialog + แหล่งจากลิงก์ (`tests/e2e/desk.spec.ts`) | **16 ผ่านจาก 16** (1.3 นาที) | ตรวจสิทธิ์ 4 บทบาท, อนุมัติ/ปฏิเสธ/ปิดใช้งานบัญชี, `<dialog>` focus/Escape/backdrop, คำขอแหล่งจากลิงก์, `problems.json = []` |
 | MCP Read-Only E2E (`scripts/mcp_client_example.py` ผ่าน Local + ngrok `/mcp`) | **ผ่าน** | ไม่มีคีย์ `401` → สร้างคีย์ → `initialize` + `tools/list` (12 tools) → `rag_search("PDPA")` + ตรวจ `ops.audit_event` → ยกเลิกคีย์ `401` |
-| Backend ชุดเต็ม (`docker compose --profile test run --rm test-backend`) | **305 ผ่าน, 1 ล้ม, 1 ข้าม, 0 error** (14 นาที 38 วินาที) | Error เดิม 11 จุดใน `test_user_journey_api.py` และเทสต์อัปโหลด PNG ซ้ำ **ผ่านแล้วทั้งหมด** |
+| Backend ชุดเต็ม (`docker compose --profile test run --rm test-backend`) — วัดก่อนแก้ b4/ac2b | **305 ผ่าน, 1 ล้ม, 1 ข้าม, 0 error** (14 นาที 38 วินาที) | Error เดิม 11 จุดใน `test_user_journey_api.py` และเทสต์อัปโหลด PNG ซ้ำ **ผ่านแล้วทั้งหมด** |
+| `tests/backend/test_user_journey_api.py` ทั้งไฟล์ (รันซ้ำหลังแก้ b4 ไม่ได้รันชุดเต็มซ้ำ) | **27 ผ่านจาก 27** (6 นาที 54 วินาที) | `test_b4_step6_signals_and_domain_fit` ผ่าน 2 รอบติดกัน (2:16 และ 2:21 นาที) |
+| `test_ac2b_collector_mock_rss_20_then_0_then_plus_1` (พร้อม overlay `docker-compose.e2e.yml`) | **1 ผ่านจาก 1** (43.7 วินาที) | 20 รายการ → 0 ใหม่ → +1 ตามแผน 11.1 ช่อง B |
 
-รายละเอียดข้อที่ล้ม/ข้ามในชุด Backend เต็ม:
+รายละเอียดข้อที่ล้ม/ข้ามในชุด Backend เต็ม (ตอนวัด 305/1/1) และสถานะปัจจุบัน:
 
-- **1 ข้าม (`test_ac2b_collector_mock_rss_20_then_0_then_plus_1`)**: ตั้งใจข้ามเมื่อไม่ได้เปิด overlay `docker-compose.e2e.yml` (`mock-rss`)
-- **1 ล้ม (ข้อจำกัดเดิมของข้อมูลสะสม — `test_b4_step6_signals_and_domain_fit`)**: เอกสารชุดทดสอบที่ส่งซ้ำเข้าฐานข้อมูลเดิมมี chunk เดิมอยู่แล้ว ทำให้ค่า similarity สูงเกิน `similarity_threshold_pct` (65%) และถูกจัดเป็น `known=True` ทั้งหมด (ไม่ได้เกิดจากโค้ดรอบนี้; และเมื่อใช้ LM Studio ก็จะติด xfail จากเกณฑ์ 65% เช่นเดียวกัน)
+- **1 ข้าม (`test_ac2b_collector_mock_rss_20_then_0_then_plus_1`)**: ข้ามเมื่อไม่ได้เปิด overlay `docker-compose.e2e.yml` (`mock-rss`) — รันกับ overlay แล้วผ่าน (ดูตารางด้านบน) การรันชุดเต็มปกติโดยไม่ใช้ overlay จะยังแสดงเป็นข้าม
+- **1 ล้ม (`test_b4_step6_signals_and_domain_fit`) — แก้แล้ว**: สาเหตุคือเทสต์ ไม่ใช่โค้ดผลิตภัณฑ์ เอกสารชุดทดสอบเดิมต่างกันแค่ tag จึงมี similarity 85–98% กับเอกสารจากการรันก่อนหน้าในฐานข้อมูลเดิม (`known=True` ถูกต้องตามนิยาม) ตอนนี้ `fixtures/generate_fresh_news.py` สร้างข่าว "ใหม่จริง" (คำสุ่มทุกรอบ, similarity ~20–29%) กับข่าวตามต่อที่ซ้ำมัน (~98%) แล้วเทสต์ตรวจเฉพาะสองฉบับนี้ว่า new และ known ตามลำดับ โดยไม่ลดเกณฑ์ 65%
 
 ข้อจำกัดอื่นที่รู้อยู่:
 

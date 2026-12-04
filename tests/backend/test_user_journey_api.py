@@ -213,7 +213,7 @@ def pipeline_done(uploaded, started_at):  # noqa: ARG001
             """,
             (started_at,),
         )
-        return rows if len(rows) >= 17 and all(r["passed"] is not None for r in rows) else None
+        return rows if len(rows) >= 19 and all(r["passed"] is not None for r in rows) else None
 
     rows = wait_until(_all_tagged, 300, 3, "Step 3 tagging of every fresh document")
     passed = [r["raw_id"] for r in rows if r["passed"]]
@@ -278,7 +278,7 @@ def test_b3_step4_graph_vault_and_quote_gate(pipeline_done, started_at):
     assert not bad, f"evidence quotes not found in source: {bad}"
 
 
-def test_b4_step6_signals_and_domain_fit(client, pipeline_done):
+def test_b4_step6_signals_and_domain_fit(client, pipeline_done, uploaded):
     passed_ids = {r["raw_id"] for r in pipeline_done if r["passed"]}
     sigs = client.get(f"{API}/v1/pipeline/signals?limit=300", headers=USER).json()
     mine = [s for s in sigs if s["raw_id"] in passed_ids]
@@ -290,7 +290,17 @@ def test_b4_step6_signals_and_domain_fit(client, pipeline_done):
         # The 65% "already known" threshold was tuned for the local hash embedder. The LM Studio embedding model
         # scores unrelated Thai news around 85-90%, so almost everything reads as known. Needs a recalibration decision.
         pytest.xfail("similarity_threshold_pct is not calibrated for the LM Studio embedding model yet")
-    assert any(not s["known"] for s in mine), "first-of-kind documents must be 'new'"
+    # "Known" means "similar to a document stored earlier", so it depends on everything already in the long-lived stack:
+    # the Thai fixtures repeat on every run and read as known. Judge only the two documents whose vocabulary this run
+    # invented itself: the first-of-kind story is new, its follow-up (uploaded after it) is known.
+    threshold = client.get(f"{API}/v1/pipeline/settings", headers=USER).json()["value"]["similarity_threshold_pct"]
+    by_raw = {s["raw_id"]: s for s in mine}
+    story = by_raw[_rid(uploaded, "19_novel_topic")]
+    followup = by_raw[_rid(uploaded, "20_novel_followup")]
+    assert not story["known"], f"first-of-kind story must be new: {story}"
+    assert story["similarity_pct"] < threshold, story
+    assert followup["known"], f"a repeat of the story uploaded after it must be known: {followup}"
+    assert followup["similarity_pct"] >= threshold, followup
 
 
 def test_b5_step8_opportunity_lanes(client, pipeline_done, uploaded):
