@@ -29,15 +29,16 @@ from n2b_shared.queue import STREAM_DLQ, get_redis
 from n2b_shared.reconcile import run_reconcile
 from n2b_shared.storage import get_s3_client, list_prefix, object_exists, put_bytes
 from n2b_worker.graph_quality import quote_in_source
+from auth_tokens import bearer
 
 API = os.environ.get("API_URL", "http://api:8000")
 MCP = os.environ.get("MCP_URL", "http://mcp-ingest:8101")
 MOCK_RSS = os.environ.get("MOCK_RSS_URL", "")
 AGENT_KEY = "n2b_dev_agent_key_001"
 WEBHOOK_KEY = "n2b_dev_webhook_key_001"
-ADMIN = {"X-N2B-Actor": "plan-admin", "X-N2B-Role": "admin"}
-USER = {"X-N2B-Actor": "plan-user", "X-N2B-Role": "user"}
-VIEWER = {"X-N2B-Actor": "plan-viewer", "X-N2B-Role": "viewer"}
+ADMIN = bearer("plan-admin", "admin")
+USER = bearer("plan-user", "user")
+VIEWER = bearer("plan-viewer", "viewer")
 AGENT = {"Authorization": f"Bearer {AGENT_KEY}"}
 WEBHOOK = {"Authorization": f"Bearer {WEBHOOK_KEY}"}
 DOC_TIMEOUT = float(os.environ.get("PLAN_DOC_TIMEOUT", "420"))

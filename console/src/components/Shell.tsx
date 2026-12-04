@@ -94,10 +94,11 @@ const GROUPS: NavGroup[] = [
 const ROLE_BADGE: Record<RoleType, string> = {
   admin: "border-[#B4D6FA] bg-[#EBF3FC] text-[#0F6CBD]",
   user: "border-[#A7D7B9] bg-[#E6F4EA] text-[#107C41]",
+  reviewer: "border-[#F5D08A] bg-[#FFF4CE] text-[#8A5100]",
   viewer: "border-[#E1E4E8] bg-[#F0F2F5] text-[#424242]",
 };
 
-const ROLE_VIEW_TH: Record<RoleType, string> = { admin: "ผู้ดูแล", user: "ผู้ใช้งาน", viewer: "ดูอย่างเดียว" };
+const ROLE_VIEW_TH: Record<RoleType, string> = { admin: "ผู้ดูแล", user: "ผู้ใช้งาน", reviewer: "ผู้ตรวจข้อมูล", viewer: "ดูอย่างเดียว" };
 
 interface ShellProps {
   readonly user: AuthUser;

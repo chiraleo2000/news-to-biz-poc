@@ -10,10 +10,11 @@ import time
 import uuid
 
 import httpx
+from auth_tokens import bearer
 
 API_URL = os.environ.get("API_URL", "http://api:8000")
 MCP_URL = os.environ.get("MCP_URL", "http://mcp-ingest:8101")
-ADMIN = {"X-N2B-Actor": "test-admin", "X-N2B-Role": "admin"}
+ADMIN = bearer("test-admin", "admin")
 AGENT = {"Authorization": "Bearer n2b_dev_agent_key_001"}
 
 

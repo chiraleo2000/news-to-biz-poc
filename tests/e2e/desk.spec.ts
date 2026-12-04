@@ -1,0 +1,270 @@
+import { expect, test, Page, Locator } from "@playwright/test";
+import fs from "fs";
+import path from "path";
+
+/**
+ * News desk, one scenario per role, the way people actually use it.
+ * Screenshots go to /e2e/screenshots/desk and are used in the test report.
+ * Every page is also checked for leftovers people should never see (undefined, NaN, raw error text, tech words).
+ */
+const SHOTS = process.env.DESK_SHOTS || "/e2e/screenshots/desk";
+const RUN = new Date().toISOString().replace(/\D/g, "").slice(4, 14);
+const TECH_WORDS = /\b(JSON|API|endpoint|pipeline|worker|schema|payload|token|LLM|prompt|stack trace|Traceback|Internal Server Error|Exception)\b/i;
+const BROKEN = /\bundefined\b|\bNaN\b|\[object Object\]|Invalid Date/;
+
+test.describe.configure({ mode: "serial" });
+test.setTimeout(10 * 60 * 1000);
+test.use({ actionTimeout: 20000, navigationTimeout: 30000 });
+
+const problems: string[] = [];
+
+const shot = async (page: Page, name: string, fullPage = false) => {
+  await page.getByText("กำลังโหลด").first().waitFor({ state: "hidden", timeout: 15000 }).catch(() => undefined);
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: path.join(SHOTS, `${name}.png`), fullPage });
+};
+
+/** Checks the parts of the screen we write ourselves (menu, headings, hints, buttons); news text is left alone. */
+const checkWording = async (page: Page, where: string) => {
+  const chrome = await page.locator("aside, main h1, main h1 + p, main h2, main button, main label").allInnerTexts();
+  for (const t of chrome) {
+    if (TECH_WORDS.test(t)) problems.push(`${where}: technical word on screen -> "${t.trim().slice(0, 80)}"`);
+  }
+  const all = await page.locator("body").innerText();
+  const bad = all.match(BROKEN);
+  if (bad) problems.push(`${where}: broken value on screen -> "${bad[0]}"`);
+};
+
+const login = async (page: Page, role: string) => {
+  page.on("pageerror", (err) => problems.push(`${role}: page error ${err.message}`));
+  page.on("console", (m) => {
+    if (m.type() === "error" && !/favicon|Failed to load resource/.test(m.text())) problems.push(`${role}: console ${m.text()}`);
+  });
+  await page.goto("/");
+  await page.getByTestId(`demo-login-${role}`).click();
+  await expect(page.locator("aside")).toBeVisible();
+  await expect(page.locator("main h1")).toContainText("สวัสดี");
+};
+
+const go = async (page: Page, label: string, heading?: string) => {
+  await page.locator("aside nav button", { hasText: label }).click();
+  await expect(page.locator("main h1")).toContainText(heading ?? label);
+};
+
+const firstNews = (page: Page): Locator => page.locator("main button.min-w-0").first();
+
+test.beforeAll(() => fs.mkdirSync(SHOTS, { recursive: true }));
+
+test("login page shows the four roles in plain words", async ({ page }) => {
+  await page.goto("/");
+  const list = page.getByTestId("demo-accounts-list");
+  await expect(list.getByRole("button")).toHaveCount(4);
+  await expect(list).toContainText("ผู้ตรวจข้อมูล");
+  await page.fill("#login-email", "admin@betimes.local");
+  await page.fill("#login-password", "wrong-password");
+  await page.getByTestId("login-submit-btn").click();
+  await expect(page.locator("form").locator("..").getByText(/ไม่ถูกต้อง|ไม่สำเร็จ|Invalid/i).first()).toBeVisible();
+  await shot(page, "00-login");
+});
+
+test("admin brings in news from every source and watches imports", async ({ page }) => {
+  await login(page, "admin");
+  await go(page, "แหล่งข่าวและการนำเข้า");
+  const cards = page.locator("main .grid > div").filter({ hasText: "ข่าวในระบบ" });
+  await expect(cards).toHaveCount(5);
+  await expect(page.getByText("ไม่พบโฟลเดอร์ข้อมูล")).toHaveCount(0);
+  const lawCard = cards.filter({ hasText: "กฎหมายเทคโนโลยี" });
+  await lawCard.getByRole("button", { name: "นำเข้าตอนนี้" }).click();
+  await expect(page.getByText(/ข่าวใหม่ \d+|กำลังนำเข้าแหล่งนี้อยู่/).first()).toBeVisible({ timeout: 120000 });
+  await expect(page.getByText("ประวัติการนำเข้า").first()).toBeVisible();
+  await checkWording(page, "admin/sources");
+  await shot(page, "10-admin-sources", true);
+
+  const run = page.locator("main").getByRole("button", { name: /รายละเอียด|ดูปัญหา/ }).first();
+  if (await run.count()) {
+    await run.click();
+    await shot(page, "11-admin-import-detail");
+  }
+  await go(page, "หน้าแรก", "สวัสดี");
+  await checkWording(page, "admin/home");
+  await shot(page, "12-admin-home", true);
+});
+
+test("user finds, filters, stars and follows news", async ({ page }) => {
+  await login(page, "user");
+  await expect(page.getByText("ข่าวเด่นจากทุกแหล่ง").first()).toBeVisible();
+  await checkWording(page, "user/home");
+  await shot(page, "01-user-home", true);
+
+  await go(page, "คลังข่าว");
+  await expect(firstNews(page)).toBeVisible();
+  await checkWording(page, "user/news");
+  await shot(page, "02-user-news");
+
+  await page.fill('main input[placeholder^="ค้นหา"]', "หลอก");
+  await page.locator("main form button[type=submit]").click();
+  await expect(firstNews(page)).toBeVisible();
+  await shot(page, "03-user-search");
+  await page.fill('main input[placeholder^="ค้นหา"]', "ข%ว");
+  await page.locator("main form button[type=submit]").click();
+  await expect(page.getByText("ไม่พบข่าวที่ตรงเงื่อนไข").first()).toBeVisible();
+  await page.fill('main input[placeholder^="ค้นหา"]', "");
+  await page.locator("main form button[type=submit]").click();
+
+  await firstNews(page).click();
+  const drawer = page.getByRole("dialog");
+  await expect(drawer).toBeVisible();
+  const star = drawer.getByRole("button", { name: /^ติดดาว/ }).first();
+  const wasStarred = (await star.innerText()).includes("ติดดาวแล้ว");
+  await star.click();
+  await expect(page.getByText(wasStarred ? "เอาดาวออกแล้ว" : "ติดดาวแล้ว").first()).toBeVisible();
+  await drawer.locator("textarea").last().fill(`ติดต่อทีมขาย ${RUN}`);
+  await drawer.getByRole("button", { name: "บันทึก", exact: true }).click();
+  await expect(page.getByText("บันทึกแล้ว").first()).toBeVisible();
+  await drawer.getByRole("button", { name: /ให้ AI สรุป|สรุปใหม่/ }).first().click();
+  await expect(page.getByText(/AI สรุปข่าวนี้แล้ว|ใช้สรุปอย่างง่าย/).first()).toBeVisible({ timeout: 300000 });
+  await checkWording(page, "user/news-detail");
+  await shot(page, "04-user-news-detail");
+  await page.keyboard.press("Escape");
+  await expect(drawer).toHaveCount(0);
+
+  await go(page, "หัวข้อที่ติดตาม");
+  await page.locator("main form input").first().fill(`ภัยหลอกลงทุน ${RUN}`);
+  await page.locator("main form textarea").first().fill("หลอกลงทุน, แชร์ลูกโซ่");
+  await page.getByRole("button", { name: "บันทึกหัวข้อ" }).click();
+  await expect(page.getByText(`ภัยหลอกลงทุน ${RUN}`).first()).toBeVisible();
+  await checkWording(page, "user/topics");
+  await shot(page, "05-user-topics");
+  const topicCard = page
+    .locator("main div")
+    .filter({ hasText: `ภัยหลอกลงทุน ${RUN}` })
+    .filter({ has: page.getByRole("button", { name: "ดูข่าว" }) })
+    .last();
+  await topicCard.getByRole("button", { name: "ดูข่าว" }).click();
+  await expect(page.locator("main h1")).toContainText("คลังข่าว");
+  await expect(page.getByText(`ในหัวข้อ “ภัยหลอกลงทุน ${RUN}”`).first()).toBeVisible();
+  await expect(firstNews(page)).toBeVisible();
+  await shot(page, "06-user-topic-news");
+
+  await go(page, "เพิ่มข่าวหรือเอกสาร");
+  await page.locator("main form input").first().fill(`ข่าวทดลองเพิ่มเอง ${RUN}`);
+  await page.locator("main form textarea").fill("หน่วยงานภาครัฐเปิดรับข้อเสนอระบบคลาวด์กลางสำหรับบริการประชาชน ".repeat(4));
+  await page.getByRole("button", { name: "เพิ่มเข้าคลังข่าว" }).click();
+  await expect(page.getByText(/เพิ่มข่าวแล้ว|มีข่าวนี้อยู่แล้ว/).first()).toBeVisible();
+  await checkWording(page, "user/add");
+  await shot(page, "07-user-add");
+
+  await expect(page.locator("aside")).not.toContainText("ตรวจข้อมูล");
+  await expect(page.locator("aside")).not.toContainText("แหล่งข่าวและการนำเข้า");
+});
+
+test("reviewer checks, corrects and rates AI summaries", async ({ page }) => {
+  await login(page, "reviewer");
+  await go(page, "ตรวจข้อมูล");
+  const queue = page.locator("main .lg\\:col-span-2 > button");
+  await expect(queue.first()).toBeVisible();
+  await expect(page.getByText("เหตุที่ต้องตรวจ").first()).toBeVisible();
+  await checkWording(page, "reviewer/review");
+  await shot(page, "20-reviewer-review");
+
+  const before = await queue.count();
+  const titleBox = page.locator("main label", { hasText: "หัวข้อ" }).locator("input").first();
+  const firstTitle = await titleBox.inputValue();
+  await page.getByRole("button", { name: "ข้อมูลถูกต้อง ยืนยัน" }).click();
+  await expect(page.getByText("ยืนยันแล้ว").first()).toBeVisible();
+  await expect(titleBox).not.toHaveValue(firstTitle); // the next news is loaded into the form
+  await expect(titleBox).toBeEnabled();
+
+  const agency = page.locator("main label", { hasText: "หน่วยงานที่เกี่ยวข้อง" }).locator("input");
+  await expect(page.getByRole("button", { name: "บันทึกการแก้ไข" })).toBeDisabled();
+  await agency.fill(`หน่วยงานทดสอบ ${RUN}`);
+  await expect(page.getByRole("button", { name: "ข้อมูลถูกต้อง ยืนยัน" })).toBeDisabled();
+  await shot(page, "21-reviewer-correct");
+  await page.getByRole("button", { name: "บันทึกการแก้ไข" }).click();
+  await expect(page.getByText("บันทึกการแก้ไขแล้ว").first()).toBeVisible();
+  expect(await queue.count()).toBeLessThanOrEqual(before);
+
+  await go(page, "ผลสรุปของ AI");
+  await expect(page.getByText("คำสั่งที่ให้ AI").first()).toBeVisible();
+  await checkWording(page, "reviewer/ai");
+  await shot(page, "22-reviewer-ai");
+  const rate = page.getByRole("button", { name: "ใช้ได้ดี", exact: true }).first();
+  if (await rate.count()) {
+    await rate.click();
+    await expect(page.getByText("บันทึกคะแนนแล้ว").first()).toBeVisible();
+  }
+  await expect(page.locator("aside")).not.toContainText("แหล่งข่าวและการนำเข้า");
+});
+
+test("admin runs AI on a batch and manages instructions", async ({ page }) => {
+  await login(page, "admin");
+  await go(page, "ผลสรุปของ AI");
+  const run = page.getByRole("button", { name: /ให้ AI สรุปข่าวใหม่|กำลังสรุป/ });
+  if (await run.isEnabled()) {
+    await run.click();
+    await expect(page.getByText(/เริ่มวิเคราะห์|กำลังวิเคราะห์/).first()).toBeVisible();
+    // either the progress bar (job still running) or the finished-round line appears
+    await expect(page.getByText(/สรุปแล้ว \d+ จาก \d+ ข่าว|รอบล่าสุด/).first()).toBeVisible({ timeout: 30000 });
+    const stop = page.getByRole("button", { name: "หยุด", exact: true });
+    if (await stop.isVisible()) {
+      await shot(page, "14-admin-ai-running");
+      await stop.click();
+      await expect(page.getByText(/จะหยุดหลังสรุปข่าว|ไม่มีงานสรุป/).first()).toBeVisible();
+    }
+    await expect(page.getByText(/รอบล่าสุด/).first()).toBeVisible({ timeout: 300000 });
+    await expect(page.getByRole("button", { name: "ให้ AI สรุปข่าวใหม่" })).toBeEnabled();
+  }
+  await expect(page.getByText("ผลสรุปล่าสุด").first()).toBeVisible();
+  await checkWording(page, "admin/ai");
+  await shot(page, "13-admin-ai");
+});
+
+test("viewer can only read", async ({ page }) => {
+  await login(page, "viewer");
+  await expect(page.locator("aside nav button")).toHaveCount(2);
+  await checkWording(page, "viewer/home");
+  await shot(page, "30-viewer-home", true);
+  await go(page, "คลังข่าว");
+  await firstNews(page).click();
+  const drawer = page.getByRole("dialog");
+  await expect(drawer).toBeVisible();
+  await expect(drawer.getByRole("button", { name: /ติดดาว/ })).toHaveCount(0);
+  await shot(page, "31-viewer-news-detail");
+});
+
+test("narrow screen still works", async ({ page }) => {
+  await page.setViewportSize({ width: 820, height: 1000 });
+  await login(page, "user");
+  await go(page, "คลังข่าว");
+  await expect(firstNews(page)).toBeVisible();
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  if (overflow > 4) problems.push(`narrow screen: page scrolls sideways by ${overflow}px`);
+  await shot(page, "40-tablet-news");
+});
+
+test("tidy: reject the news and drop the topics this run added", async ({ request }) => {
+  // rejected items and removed topics disappear from every list, so the demo keeps only real data
+  const login = async (role: string) => {
+    const res = await request.post("/api/v1/auth/demo-login", { data: { role } });
+    expect(res.ok()).toBeTruthy();
+    return { Authorization: `Bearer ${(await res.json()).access_token}` };
+  };
+  const reviewer = await login("reviewer");
+  for (const state of ["waiting", "confirmed", "corrected"]) {
+    const res = await request.get(`/api/v1/desk/news?review=${state}&q=${RUN}&size=50`, { headers: reviewer });
+    for (const item of (await res.json()).items ?? []) {
+      if (String(item.title ?? "").includes(RUN)) {
+        await request.post(`/api/v1/desk/review/${item.item_id}`, { headers: reviewer, data: { action: "reject", note: "ล้างข้อมูลทดสอบ" } });
+      }
+    }
+  }
+  const user = await login("user");
+  for (const topic of await (await request.get("/api/v1/desk/topics", { headers: user })).json()) {
+    if (String(topic.name ?? "").includes(RUN)) await request.delete(`/api/v1/desk/topics/${topic.topic_id}`, { headers: user });
+  }
+});
+
+test("no leftovers, errors or tech words on any screen", () => {
+  fs.writeFileSync(path.join(SHOTS, "problems.json"), JSON.stringify(problems, null, 2));
+  expect(problems).toEqual([]);
+});

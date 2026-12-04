@@ -20,6 +20,7 @@ _TOKEN_RE = re.compile(r"[0-9A-Za-z\u0E00-\u0E7F]+")
 _BEDROCK_BATCH = 96
 _BEDROCK_RETRIES = 4
 _MAX_EMBED_CHARS = 1800
+_LMSTUDIO_MAX_CHARS = 1500  # local embedders often run with a 2048-token context
 _EPS = 1e-12
 
 
@@ -89,6 +90,20 @@ def _bedrock_embed(texts: Sequence[str], input_type: str) -> list[list[float]]:
     return out
 
 
+def _lmstudio_embed(texts: Sequence[str], query: bool) -> list[list[float]]:
+    """LM Studio embeddings fitted to EMBED_DIM; falls back to the local hash embedder if the server fails.
+
+    Vectors from different embedders are not comparable, so after a fallback re-embed (or accept lower recall).
+    """
+    from . import lmstudio
+
+    try:
+        return lmstudio.embed_batch(texts, dim=EMBED_DIM, query=query, max_chars=_LMSTUDIO_MAX_CHARS)
+    except Exception as exc:
+        logger.warning("LM Studio embeddings unavailable, using local hash embedder: %s", str(exc)[:160])
+        return [_local_embed_one(t) for t in texts]
+
+
 def embed_texts(texts: Sequence[str], *, query: bool = False) -> list[list[float]]:
     """Embed texts as documents (default) or search queries (Cohere asymmetric retrieval)."""
     if not texts:
@@ -105,6 +120,8 @@ def embed_texts(texts: Sequence[str], *, query: bool = False) -> list[list[float
         return resp.json()
     if provider == "bedrock":
         return _bedrock_embed(texts, "search_query" if query else "search_document")
+    if provider == "lmstudio":
+        return _lmstudio_embed(texts, query)
     return [_local_embed_one(t) for t in texts]
 
 

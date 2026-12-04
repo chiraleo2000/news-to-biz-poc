@@ -1,126 +1,77 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { AssetKind, AuthUser, RoleType, clearSession, getStoredSession, storeSession } from "./api";
-import { Shell } from "./components/Shell";
-import { ExploreTabKey, NavKey, StudioContext, StudioContextValue } from "./components/StudioContext";
-import { LineageInspectorDrawer } from "./components/FoundryUI";
+import { useCallback, useEffect, useState } from "react";
+import { AuthUser, clearSession, getStoredSession } from "./api";
+import { Layout, NAV, View } from "./desk/Layout";
+import { Toast } from "./desk/ui";
+import { desk } from "./desk/api";
+import { HomePage } from "./desk/pages/Home";
+import { NewsFilters, NewsPage } from "./desk/pages/News";
+import { TopicsPage } from "./desk/pages/Topics";
+import { AddNewsPage } from "./desk/pages/AddNews";
+import { ReviewPage } from "./desk/pages/Review";
+import { SourcesPage } from "./desk/pages/Sources";
+import { AiQualityPage } from "./desk/pages/AiQuality";
 import { LoginPage } from "./pages/LoginPage";
-import { DashboardPage } from "./pages/DashboardPage";
-import { ConnectorsPage, ConnectorTab } from "./pages/ConnectorsPage";
-import { GuidePage } from "./pages/GuidePage";
-import { RegistryPage } from "./pages/RegistryPage";
-import { ExplorePage } from "./pages/ExplorePage";
-import { JobsPage } from "./pages/JobsPage";
-import { DataOwnersPage } from "./pages/DataOwnersPage";
 
 export default function App() {
   const [user, setUser] = useState<AuthUser | null>(() => getStoredSession()?.user ?? null);
-  const [nav, setNav] = useState<NavKey>("home");
-  const [connectorTab, setConnectorTab] = useState<ConnectorTab>("connections");
-  const [lineage, setLineage] = useState<{ kind: AssetKind; id: string } | null>(null);
-  const [focusOwner, setFocusOwner] = useState<string | null>(null);
-  const [crumb, setCrumb] = useState<string | null>(null);
-  const [dataVersion, setDataVersion] = useState(0);
-  const [exploreTab, setExploreTab] = useState<ExploreTabKey>("assets");
+  const [view, setView] = useState<View>("home");
+  const [filters, setFilters] = useState<NewsFilters>({});
+  const [filterKey, setFilterKey] = useState(0);
+  const [toast, setToast] = useState<string | null>(null);
+  const [waiting, setWaiting] = useState(0);
 
   useEffect(() => {
     const sess = getStoredSession();
     if (!sess) return;
-    const verify = async () => {
-      try {
-        const resp = await fetch("/api/v1/auth/me", { headers: { Authorization: `Bearer ${sess.token}` } });
-        if (!resp.ok) {
+    fetch("/api/v1/auth/me", { headers: { Authorization: `Bearer ${sess.token}` } })
+      .then((r) => {
+        if (!r.ok) {
           clearSession();
           setUser(null);
         }
-      } catch {
-        // ignore transient errors
-      }
-    };
-    void verify();
+      })
+      .catch(() => undefined);
   }, []);
 
-  const switchDemoRole = async (role: RoleType) => {
-    const resp = await fetch("/api/v1/auth/demo-login", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ role }),
-    });
-    if (resp.ok) {
-      const data = (await resp.json()) as { access_token: string; user: AuthUser };
-      storeSession(data.access_token, data.user);
-      setUser(data.user);
-    }
-  };
+  useEffect(() => {
+    if (!user || (user.role !== "reviewer" && user.role !== "admin")) return;
+    desk.overview(user).then((o) => setWaiting(o.waiting_review)).catch(() => undefined);
+  }, [user, view]);
 
-  const navigate = useCallback((key: NavKey) => {
-    setCrumb(null);
-    setExploreTab("assets");
-    setNav(key);
-  }, []);
-
-  const ctx = useMemo<StudioContextValue>(
-    () => ({
-      openLineage: (kind, id) => setLineage({ kind, id }),
-      openOwner: (ownerId) => {
-        setFocusOwner(ownerId ?? null);
-        setCrumb(null);
-        setNav("owners");
-      },
-      navigate,
-      openExplore: (tab) => {
-        setExploreTab(tab);
-        setCrumb(null);
-        setNav("explore");
-      },
-      setCrumb,
-      dataVersion,
-    }),
-    [navigate, dataVersion]
+  const go = useCallback(
+    (v: View, opts?: NewsFilters) => {
+      if (!user) return;
+      const allowed = NAV.find((n) => n.key === v)?.roles.includes(user.role);
+      setFilters(opts || {});
+      setFilterKey((k) => k + 1);
+      setView(allowed ? v : "home");
+      window.scrollTo(0, 0);
+    },
+    [user]
   );
+  const onToast = useCallback((t: string) => setToast(t), []);
 
-  if (!user) return <LoginPage onAuthenticated={(u) => setUser(u)} />;
+  if (!user) return <LoginPage onAuthenticated={(u) => { setUser(u); setView("home"); }} />;
 
   return (
-    <StudioContext.Provider value={ctx}>
-      <Shell
-        user={user}
-        nav={nav}
-        onNav={navigate}
-        crumb={crumb}
-        onRole={(role) => void switchDemoRole(role)}
-        onLogout={() => {
-          clearSession();
-          setUser(null);
-          setLineage(null);
-          navigate("home");
-        }}
-      >
-        {nav === "home" && <DashboardPage actor={user} onNav={navigate} />}
-        {nav === "guide" && (
-          <GuidePage
-            actor={user}
-            onOpenConnectors={(tab) => {
-              setConnectorTab(tab);
-              navigate("connectors");
-            }}
-            onOpenJobs={() => navigate("jobs")}
-          />
-        )}
-        {nav === "connectors" && <ConnectorsPage actor={user} initialTab={connectorTab} />}
-        {nav === "owners" && <DataOwnersPage actor={user} focusOwnerId={focusOwner} onFocusConsumed={() => setFocusOwner(null)} />}
-        {nav === "keywords" && <RegistryPage actor={user} />}
-        {nav === "explore" && <ExplorePage actor={user} initialTab={exploreTab} />}
-        {nav === "jobs" && <JobsPage actor={user} />}
-      </Shell>
-      {lineage && (
-        <LineageInspectorDrawer
-          actor={user}
-          kind={lineage.kind}
-          assetId={lineage.id}
-          onClose={() => setLineage(null)}
-          onChanged={() => setDataVersion((v) => v + 1)}
-        />
-      )}
-    </StudioContext.Provider>
+    <Layout
+      user={user}
+      view={view}
+      onView={(v) => go(v)}
+      badges={{ review: waiting }}
+      onLogout={() => {
+        clearSession();
+        setUser(null);
+      }}
+    >
+      {view === "home" && <HomePage user={user} onView={go} onToast={onToast} />}
+      {view === "news" && <NewsPage key={filterKey} user={user} initial={filters} onToast={onToast} />}
+      {view === "topics" && <TopicsPage user={user} onView={go} onToast={onToast} />}
+      {view === "add" && <AddNewsPage user={user} onToast={onToast} onOpenNews={() => go("news", { source: "manual" })} />}
+      {view === "review" && <ReviewPage user={user} onToast={onToast} onCount={setWaiting} />}
+      {view === "sources" && <SourcesPage user={user} onToast={onToast} />}
+      {view === "ai" && <AiQualityPage user={user} onToast={onToast} />}
+      <Toast text={toast} onDone={() => setToast(null)} />
+    </Layout>
   );
 }

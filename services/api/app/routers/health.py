@@ -8,6 +8,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, Response, status
 from n2b_shared.contracts import LOGICAL_BUCKETS
 from n2b_shared.db import fetch_count, get_conn
+from n2b_shared.llm import llm_status
 from n2b_shared.neo4j_init import check_neo4j_health
 from n2b_shared.queue import get_redis
 from n2b_shared.storage import REQUIRED_BUCKETS, count_prefix, get_s3_client
@@ -60,6 +61,12 @@ def health(response: Response) -> dict[str, Any]:
     if not all_ok:
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
     return {"status": "ok" if all_ok else "degraded", "services": services}
+
+
+@router.get("/v1/system/llm")
+def system_llm() -> dict[str, Any]:
+    """Active LLM / embedding provider and whether the local LM Studio server answers (no secrets)."""
+    return llm_status()
 
 
 @router.get("/v1/dashboard/summary")

@@ -13,6 +13,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from n2b_shared import news_desk
 from n2b_shared.config import get_settings
 from n2b_shared.db import get_conn
 from n2b_shared.neo4j_init import get_neo4j_driver
@@ -31,6 +32,7 @@ _DATA = Path(__file__).resolve().parent / "data"
 DEMO_ADMIN_EMAIL = "admin@betimes.local"
 DEMO_USER_EMAIL = "user@betimes.local"
 DEMO_VIEWER_EMAIL = "viewer@betimes.local"
+DEMO_REVIEWER_EMAIL = "reviewer@betimes.local"
 SYSTEM_ACTOR = "system"
 INGEST_WRITE_SCOPE = "ingest:write"
 KEYWORD_SET_ID = "KW-01"
@@ -41,9 +43,10 @@ CATALOG_CRON = "0 */6 * * *"
 
 # (email, display name, role, settings attribute holding the password, fallback demo password)
 _DEMO_USERS = (
-    ("USR-ADMIN-01", DEMO_ADMIN_EMAIL, "Somchai Admin", "admin", "DEMO_ADMIN_PASSWORD", "AdminDemo!2026"),
-    ("USR-USER-01", DEMO_USER_EMAIL, "Nida Analyst", "user", "DEMO_USER_PASSWORD", "UserDemo!2026"),
-    ("USR-VIEWER-01", DEMO_VIEWER_EMAIL, "Arthit Executive", "viewer", "DEMO_VIEWER_PASSWORD", "ViewerDemo!2026"),
+    ("USR-ADMIN-01", DEMO_ADMIN_EMAIL, "สมชาย", "admin", "DEMO_ADMIN_PASSWORD", "AdminDemo!2026"),
+    ("USR-USER-01", DEMO_USER_EMAIL, "นิดา", "user", "DEMO_USER_PASSWORD", "UserDemo!2026"),
+    ("USR-VIEWER-01", DEMO_VIEWER_EMAIL, "อาทิตย์", "viewer", "DEMO_VIEWER_PASSWORD", "ViewerDemo!2026"),
+    ("USR-REVIEWER-01", DEMO_REVIEWER_EMAIL, "ภูมิ", "reviewer", "DEMO_REVIEWER_PASSWORD", "ReviewerDemo!2026"),
 )
 
 # api_key reference used in seed_data.json -> (environment variable, development default)
@@ -386,6 +389,8 @@ def seed_defaults() -> None:
     with get_conn() as conn:
         with conn.cursor() as cur:
             _seed_demo_users(cur)
+            news_desk.ensure_sources(cur)
+            news_desk.ensure_instructions(cur)
             owners = load_seed_data()["data_owners"]
             n_owners = seed_data_owners(cur, owners)  # owners first: connections/sources/records reference them
             n_connections = _seed_connections(cur)

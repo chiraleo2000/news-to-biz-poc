@@ -155,7 +155,9 @@ def test_thai_text_survives_json_round_trip(data):
 def test_seed_writes_every_table_once_per_row(data, pipelines):
     run = run_seed()
     cur = run.cur
-    assert len(cur.rows("INSERT", "users")) == 3
+    assert len(cur.rows("INSERT", "users")) == 4
+    assert len(cur.rows("INSERT", "desk_sources")) == 6
+    assert len(cur.rows("INSERT", "desk_ai_instructions")) == 1
     assert len(cur.rows("INSERT", "data_owners")) == len(data["data_owners"]) == 4
     assert len(cur.rows("INSERT", "connections")) == len(seed.connection_rows()) == 11
     assert len(cur.rows("INSERT", "source_configs")) == len(seed.source_rows()) + len(seed.demo_source_rows()) == 12
@@ -190,20 +192,23 @@ def test_seed_does_not_mutate_the_cached_tables(data):
 def test_demo_users_use_configured_password_or_documented_fallback():
     run = run_seed()
     rows = {p[1]: p for p in run.cur.rows("INSERT", "users")}
-    assert set(rows) == {seed.DEMO_ADMIN_EMAIL, seed.DEMO_USER_EMAIL, seed.DEMO_VIEWER_EMAIL}
-    assert {p[3] for p in rows.values()} == {"admin", "user", "viewer"}
+    assert set(rows) == {seed.DEMO_ADMIN_EMAIL, seed.DEMO_USER_EMAIL, seed.DEMO_VIEWER_EMAIL, seed.DEMO_REVIEWER_EMAIL}
+    assert {p[3] for p in rows.values()} == {"admin", "user", "viewer", "reviewer"}
     assert rows[seed.DEMO_ADMIN_EMAIL][4] == "pw-hash::AdminDemo!2026"
 
-    configured = SimpleNamespace(DEMO_ADMIN_PASSWORD="s3cret-admin", DEMO_USER_PASSWORD="", DEMO_VIEWER_PASSWORD="v!")
+    configured = SimpleNamespace(
+        DEMO_ADMIN_PASSWORD="s3cret-admin", DEMO_USER_PASSWORD="", DEMO_VIEWER_PASSWORD="v!", DEMO_REVIEWER_PASSWORD=""
+    )
     rows = {p[1]: p for p in run_seed(settings=configured).cur.rows("INSERT", "users")}
     assert rows[seed.DEMO_ADMIN_EMAIL][4] == "pw-hash::s3cret-admin"
     assert rows[seed.DEMO_USER_EMAIL][4] == "pw-hash::UserDemo!2026"  # empty setting -> fallback
     assert rows[seed.DEMO_VIEWER_EMAIL][4] == "pw-hash::v!"
+    assert rows[seed.DEMO_REVIEWER_EMAIL][4] == "pw-hash::ReviewerDemo!2026"
 
 
 def test_existing_users_are_left_alone():
     run = run_seed(existing_users={"USR-ADMIN-01", "USR-VIEWER-01"})
-    assert [p[0] for p in run.cur.rows("INSERT", "users")] == ["USR-USER-01"]
+    assert [p[0] for p in run.cur.rows("INSERT", "users")] == ["USR-USER-01", "USR-REVIEWER-01"]
 
 
 def test_dev_api_keys_hashed_with_env_override(monkeypatch):
@@ -425,7 +430,7 @@ def test_neo4j_failure_never_blocks_seeding(caplog):
 def test_seed_logs_a_summary(caplog):
     with caplog.at_level("INFO", logger="app.seed"):
         run_seed()
-    assert any("Seeded 3 demo accounts, 11 connections, 12 sources" in r.getMessage() for r in caplog.records)
+    assert any("Seeded 4 demo accounts, 11 connections, 12 sources" in r.getMessage() for r in caplog.records)
 
 
 # ------------------------------------------------------------------ guard: no repeated string literals (Sonar S1192)

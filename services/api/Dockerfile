@@ -16,7 +16,8 @@ COPY services/api/app /app/app
 RUN pip install --no-cache-dir .
 
 COPY fixtures /app/fixtures
-RUN python /app/fixtures/generate_sample_files.py && chown -R n2b:n2b /app
+RUN python /app/fixtures/generate_sample_files.py && chown -R n2b:n2b /app \
+    && mkdir -p /data/desk && chown -R n2b:n2b /data
 
 # Optional: measure coverage inside the running service (docker-compose.coverage.yml sets WITH_COVERAGE=1).
 ARG WITH_COVERAGE=0

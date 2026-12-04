@@ -18,11 +18,31 @@ $dc = @('compose', '-f', 'docker-compose.yml', '-f', 'docker-compose.coverage.ym
 $ev = 'docs/test-evidence'
 New-Item -ItemType Directory -Force "$ev/coverage" | Out-Null
 
+# LM Studio check: with LLM_PROVIDER=lmstudio the AI tests use the real model, so it must be loaded before we start
+$envFile = '.env'
+$provider = ''
+if (Test-Path $envFile) {
+  $m = Select-String -Path $envFile -Pattern '^LLM_PROVIDER=(.+)$' | Select-Object -First 1
+  if ($m) { $provider = $m.Matches[0].Groups[1].Value.Trim() }
+}
+if ($provider -eq 'lmstudio') {
+  try {
+    $models = (Invoke-RestMethod -Uri 'http://localhost:1234/v1/models' -TimeoutSec 5).data | ForEach-Object { $_.id }
+    Write-Host ("== LM Studio is up: " + ($models -join ', ')) -ForegroundColor Green
+  } catch {
+    Write-Host '== LM Studio is NOT reachable on http://localhost:1234 - start it and load the chat + embedding models, or the AI checks fall back to simple summaries' -ForegroundColor Yellow
+  }
+} else {
+  Write-Host "== LLM_PROVIDER=$provider (AI checks use simple summaries)" -ForegroundColor Yellow
+}
+
 Write-Host '== 1/5 fresh start (down -v, wipe vault + coverage data)'
 docker @dc --profile test down -v --remove-orphans
 if (Test-Path coverage-data) { Remove-Item coverage-data -Recurse -Force }
 New-Item -ItemType Directory -Force coverage-data | Out-Null
 Get-ChildItem vault -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne '.gitkeep' } | Remove-Item -Recurse -Force
+if (Test-Path tests/e2e/screenshots/desk) { Remove-Item tests/e2e/screenshots/desk -Recurse -Force }
+New-Item -ItemType Directory -Force tests/e2e/screenshots/desk | Out-Null  # news-desk screenshots for the test report
 
 Write-Host '== 2/5 build + start (coverage instrumented)'
 if (-not $SkipBuild) { docker @dc --progress plain build api mcp-ingest worker-ingest worker-tag worker-analyze collector-runner console }
@@ -38,7 +58,6 @@ Write-Host '== 4/5 UI journeys (Playwright)'
 docker @dc --profile test run --rm --build playwright-e2e *> "$ev/playwright-e2e.txt"
 $e2eExit = $LASTEXITCODE
 Select-String -Path "$ev/playwright-e2e.txt" -Pattern ' passed| failed' | Select-Object -Last 2
-New-Item -ItemType Directory -Force tests/e2e/screenshots/journey | Out-Null  # journey screenshots land here (tracked as evidence)
 
 Write-Host '== 5/5 flush coverage + report'
 New-Item -ItemType Directory -Force docs/test-evidence/coverage | Out-Null

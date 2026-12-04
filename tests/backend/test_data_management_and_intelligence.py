@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 from datetime import UTC, datetime, timedelta
+from importlib import resources
 from pathlib import Path
 from unittest import mock
 
@@ -17,10 +18,14 @@ from app.showcase_data import SHOWCASE_ITEMS
 
 NOW = datetime(2026, 12, 3, 12, 0, tzinfo=UTC)
 MIGRATION = next(
-    p
-    for root in Path(__file__).resolve().parents
-    for p in [root / "services/shared/n2b_shared/migrations/005_data_management_owners.sql"]
-    if p.exists()
+    (
+        p
+        for root in Path(__file__).resolve().parents
+        for p in [root / "services/shared/n2b_shared/migrations/005_data_management_owners.sql"]
+        if p.exists()
+    ),
+    # inside the test image the repo is not mounted; the installed package carries the same file
+    Path(str(resources.files("n2b_shared").joinpath("migrations/005_data_management_owners.sql"))),
 )
 TABLES = ("connections", "source_configs", "payloads", "raw_records", "internal_records")
 

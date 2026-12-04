@@ -19,7 +19,7 @@ class Settings(BaseSettings):
     NEO4J_USER: str = "neo4j"
     NEO4J_PASSWORD: str = ""
 
-    EMBED_PROVIDER: str = "local"  # local | tei | bedrock
+    EMBED_PROVIDER: str = "local"  # local | lmstudio | tei | bedrock (lmstudio falls back to local when unreachable)
     EMBED_TEI_URL: str = "http://embed:8080"
     BEDROCK_EMBED_MODEL_ID: str = "cohere.embed-multilingual-v3"
     BEDROCK_FAST_MODEL_ID: str = "global.anthropic.claude-haiku-4-5-20251001-v1:0"
@@ -28,7 +28,16 @@ class Settings(BaseSettings):
     REWRITE_COSINE_THRESHOLD: float = 0.93
     EVENT_MERGE_COSINE: float = 0.86
     LINE_CHANNEL_SECRET: str = ""
-    LLM_PROVIDER: str = "mock"  # mock | bedrock
+    LLM_PROVIDER: str = "mock"  # mock | lmstudio | bedrock (.env.example / compose default to lmstudio)
+    # LM Studio = OpenAI-compatible local server. From a container use http://host.docker.internal:1234/v1.
+    LMSTUDIO_BASE_URL: str = "http://localhost:1234/v1"
+    LMSTUDIO_API_KEY: str = "lm-studio"  # LM Studio accepts any string
+    LMSTUDIO_MODEL: str = ""  # chat model id; empty = first loaded non-embedding model
+    LMSTUDIO_FAST_MODEL: str = ""  # optional lighter model for tagging / rerank; empty = LMSTUDIO_MODEL
+    LMSTUDIO_EMBED_MODEL: str = ""  # embedding model id; empty = first loaded embedding model
+    LMSTUDIO_EMBED_QUERY_PREFIX: str = ""  # empty = automatic for nomic / embeddinggemma
+    LMSTUDIO_EMBED_DOC_PREFIX: str = ""
+    LMSTUDIO_TIMEOUT: int = 180  # seconds to wait for one completion (local inference can be slow)
     LLM_PRIMARY_MODEL: str = "claude-sonnet-4-5"
     LLM_FAST_MODEL: str = "claude-haiku-4-5"
     AWS_BEARER_TOKEN_BEDROCK: str = ""
@@ -40,11 +49,16 @@ class Settings(BaseSettings):
     CLOUD_LLM_TIMEOUT: int = 180
 
     JWT_SECRET: str = ""
+    # Development only: trust X-N2B-Actor / X-N2B-Role headers without a login. Never enable on a shared machine.
+    ALLOW_HEADER_AUTH: bool = False
+    # Seconds a search waits for the AI to reorder results before showing them in plain order (0 = no limit)
+    SEARCH_RERANK_TIMEOUT: float = 20.0
     JWT_TTL_MINUTES: int = 720
     DEMO_AUTH_ENABLED: bool = True
     DEMO_ADMIN_PASSWORD: str = ""
     DEMO_USER_PASSWORD: str = ""
     DEMO_VIEWER_PASSWORD: str = ""
+    DEMO_REVIEWER_PASSWORD: str = ""
     ALLOWED_ORIGINS: str = "http://localhost:3000,http://127.0.0.1:3000,http://console"
 
     MAX_UPLOAD_MB: int = 50
@@ -66,6 +80,9 @@ class Settings(BaseSettings):
 
     # Sibling all-news kits (AI / Gov / Police / Tech-Law)
     SIBLING_ROOT: str = "/siblings"
+    # News desk (role-based console)
+    DESK_FILES_DIR: str = "/data/desk"  # files people upload through the console
+    DESK_AUTO_IMPORT_HOURS: float = 6.0  # 0 = no automatic import
     SIBLING_MCP_HOST: str = "host.docker.internal"
     SIBLING_GATEWAY_URL: str = "http://host.docker.internal:8790"
     SIBLING_MCP_AI_URL: str = ""

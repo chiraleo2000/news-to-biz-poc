@@ -29,6 +29,7 @@ from .routers import (
     admin,
     auth_router,
     data_management,
+    desk,
     health,
     ingest,
     intelligence,
@@ -82,7 +83,24 @@ async def lifespan(_app: FastAPI):
         logger.info("Internal DB records indexed for hybrid search: %s", indexed)
     except Exception as exc:
         logger.warning("Internal index backfill skipped: %s", exc)
+    desk_task = asyncio.create_task(_desk_auto_import())
     yield
+    desk_task.cancel()
+
+
+async def _desk_auto_import() -> None:
+    """Bring the four news archives into the news desk at start-up, then again every few hours."""
+    hours = get_settings().DESK_AUTO_IMPORT_HOURS
+    await asyncio.sleep(5)
+    while True:
+        try:
+            results = await asyncio.to_thread(desk.import_enabled_sources)
+            logger.info("News desk auto import: %s", [(r["source_key"], r["status"], r["new"]) for r in results])
+        except Exception as exc:
+            logger.warning("News desk auto import failed: %s", exc)
+        if hours <= 0:
+            return
+        await asyncio.sleep(hours * 3600)
 
 
 settings = get_settings()
@@ -99,7 +117,7 @@ app.add_middleware(
     allow_origins=allowed_origins,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type", "X-N2B-Actor", "X-N2B-Role"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 
 app.include_router(auth_router.router)
@@ -113,3 +131,4 @@ app.include_router(jobs.router)
 app.include_router(tools.router)
 app.include_router(data_management.router)
 app.include_router(intelligence.router)
+app.include_router(desk.router)

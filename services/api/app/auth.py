@@ -10,6 +10,9 @@ from n2b_shared.security import decode_access_token
 from psycopg.types.json import Jsonb
 
 
+VALID_ROLES = ("admin", "user", "reviewer", "viewer")
+
+
 def hash_api_key(raw_key: str) -> str:
     return hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
 
@@ -82,6 +85,8 @@ def _resolve_jwt_actor(token: str) -> ActorContext | None:
         claims = decode_access_token(token)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
+    if claims.get("role") not in VALID_ROLES:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
     return ActorContext(
         actor=claims.get("email") or claims.get("sub") or "user",
         role=claims.get("role", "viewer"),
@@ -120,9 +125,14 @@ def get_console_actor(
 
     if not (x_n2b_actor or x_n2b_role):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
+    from n2b_shared.config import get_settings
+
+    if not get_settings().ALLOW_HEADER_AUTH:
+        # A role named in a request header proves nothing; only signed tokens and API keys are accepted.
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
     actor = (x_n2b_actor or "admin01").strip() or "admin01"
     role = (x_n2b_role or "admin").strip().lower()
-    if role not in ("admin", "user", "viewer"):
+    if role not in VALID_ROLES:
         raise HTTPException(status_code=400, detail="Invalid X-N2B-Role")
     return ActorContext(actor=actor, role=role, channel="console")
 
@@ -184,14 +194,14 @@ def verify_ingest_caller(
             return collector
         if "." in token:
             ctx = _resolve_jwt_actor(token)
-            if ctx and ctx.role in ("admin", "user"):
+            if ctx and ctx.role in ("admin", "user", "reviewer"):
                 return ctx
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Viewer cannot ingest data")
         return _verify_api_key(token)
 
     if x_n2b_actor or x_n2b_role:
         ctx = get_console_actor(x_n2b_actor=x_n2b_actor, x_n2b_role=x_n2b_role)
-        if ctx.role not in ("admin", "user"):
+        if ctx.role not in ("admin", "user", "reviewer"):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Viewer cannot ingest data")
         return ctx
 

@@ -10,12 +10,13 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client  # pyrefly: ignore[missing-module-attribute]
 from n2b_shared.db import get_conn
 from n2b_shared.storage import object_exists
+from auth_tokens import bearer
 
 API_URL = os.environ.get("API_URL", "http://api:8000")
 MCP_URL = os.environ.get("MCP_URL", "http://mcp-ingest:8101")
 AGENT_KEY = "n2b_dev_agent_key_001"
 MCP_KEY = "n2b_dev_mcp_key_001"
-ADMIN_HEADERS = {"X-N2B-Actor": "test-admin", "X-N2B-Role": "admin"}
+ADMIN_HEADERS = bearer("test-admin", "admin")
 # Step 2 completes as "stored"; downstream Step 3+ workers may already have advanced the same job row.
 STORED = ("stored", "tagged")
 
@@ -51,7 +52,7 @@ def test_admin_lifecycle_and_audit():
         # Viewer cannot create source
         r_forbid = client.post(
             f"{API_URL}/v1/sources",
-            headers={"X-N2B-Actor": "v1", "X-N2B-Role": "viewer"},
+            headers=bearer("v1", "viewer"),
             json={"conn_id": "CONN-NEWS-03", "name": "Denied"},
         )
         assert r_forbid.status_code == 403

@@ -118,7 +118,11 @@ def extract_json_object(text: str) -> dict[str, Any]:
     if start < 0 or end <= start:
         raise ValueError("no JSON object in model response")
     snippet = _TRAILING_COMMA.sub("", raw[start : end + 1])
-    parsed = json.loads(snippet)
+    try:
+        parsed = json.loads(snippet)
+    except json.JSONDecodeError:
+        # Local models sometimes print two objects or add text after the first one: keep the first object.
+        parsed, _ = json.JSONDecoder().raw_decode(_TRAILING_COMMA.sub("", raw[start:]))
     if not isinstance(parsed, dict):
         raise ValueError("model JSON was not an object")
     return parsed

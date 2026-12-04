@@ -20,6 +20,7 @@ api =
     /src/services/api/app
     /app/app
     /usr/local/lib/python3.11/site-packages/app
+    /tests/api/app
 mcp =
     /src/services/mcp/n2b_mcp
     /app/n2b_mcp

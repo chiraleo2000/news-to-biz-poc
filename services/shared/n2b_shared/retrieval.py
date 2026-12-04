@@ -7,6 +7,7 @@ import logging
 from collections.abc import Sequence
 from typing import Any
 
+from .config import get_settings
 from .embeddings import embed_query, format_pgvector
 from .llm import llm_json, wrap_doc
 from .text_utils import tokenize_for_tsvector
@@ -171,7 +172,8 @@ def rerank(query: str, items: list[dict[str, Any]], text_key: str, *, top_n: int
         return items[:top_n]
     lines = [f"[{i}] {str(it.get(text_key) or '')[:360]}" for i, it in enumerate(items)]
     user = f"Query:\n{wrap_doc(query, 800, 'query')}\n\nCandidates:\n{wrap_doc(chr(10).join(lines), 9000, 'candidates')}"
-    scores = _parse_rerank_scores(llm_json(_RERANK_SYSTEM, user, fast=True, max_tokens=900))
+    budget = float(get_settings().SEARCH_RERANK_TIMEOUT or 0) or None  # search is interactive: fall back fast
+    scores = _parse_rerank_scores(llm_json(_RERANK_SYSTEM, user, fast=True, max_tokens=900, timeout_sec=budget))
     if not scores:
         for it in items:
             it["rerank_score"] = round(float(it.get("fused_score", 0.0)) * 30, 3)

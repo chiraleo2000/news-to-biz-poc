@@ -45,9 +45,9 @@ On-Premises (PDF / DOCX / HTML / MD / TXT / CSV / PNG / ZIP)
 
 | Role | อีเมล | ผู้ใช้ตัวอย่าง | สิทธิ์ | บทบาทที่เหมาะ |
 |------|-------|----------------|--------|----------------|
-| `admin` | `admin@betimes.local` | Somchai Admin | จัดการทุกอย่าง: เชื่อมแหล่ง, สร้าง/ลบเจ้าของข้อมูล, อนุมัติ Source Request, ดู Audit | Data Admin, Data Steward |
-| `user` | `user@betimes.local` | Nida Analyst | อัปโหลด, มอบหมายข้อมูลให้เจ้าของ, ตั้งคำสำคัญ/คำพ้อง, ดู Signal/Graph | Data Steward, Data Analyst, Data Scientist |
-| `viewer` | `viewer@betimes.local` | Arthit Executive | อ่านอย่างเดียว: ภาพรวม, แนวโน้ม, โอกาส, ย้อนดูข้อมูลดิบ | Data Visualize / Executive |
+| `admin` | `admin@betimes.local` | สมชาย | จัดการทุกอย่าง: เชื่อมแหล่ง, สร้าง/ลบเจ้าของข้อมูล, อนุมัติ Source Request, ดู Audit | Data Admin, Data Steward |
+| `user` | `user@betimes.local` | นิดา | อัปโหลด, มอบหมายข้อมูลให้เจ้าของ, ตั้งคำสำคัญ/คำพ้อง, ดู Signal/Graph | Data Steward, Data Analyst, Data Scientist |
+| `viewer` | `viewer@betimes.local` | อาทิตย์ | อ่านอย่างเดียว: ภาพรวม, แนวโน้ม, โอกาส, ย้อนดูข้อมูลดิบ | Data Visualize / Executive |
 
 > **รหัสผ่าน**: กำหนดในไฟล์ `.env` (`DEMO_ADMIN_PASSWORD`, `DEMO_USER_PASSWORD`, `DEMO_VIEWER_PASSWORD`) — ห้ามนำ `.env` เข้า Git
 > ในหน้า Login กดปุ่มบัญชีสาธิตเพื่อเข้าได้ทันทีโดยไม่ต้องพิมพ์รหัสผ่าน (`POST /v1/auth/demo-login`)

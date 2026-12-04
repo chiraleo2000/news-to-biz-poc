@@ -20,7 +20,7 @@ def test_real_auth_and_demo_accounts():
         accounts.raise_for_status()
         assert accounts.json()["enabled"] is True
         roles = {a["role"] for a in accounts.json()["accounts"]}
-        assert roles == {"admin", "user", "viewer"}
+        assert roles == {"admin", "user", "reviewer", "viewer"}
 
         # Demo login for user & admin
         user_tok, user_info = _demo_login(client, "user")

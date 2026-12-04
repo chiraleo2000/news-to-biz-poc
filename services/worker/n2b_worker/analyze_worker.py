@@ -193,12 +193,13 @@ def _normalize_bedrock_graph(
 
 
 def _bedrock_graph_json(user: str, raw_id: Any) -> dict[str, Any] | None:
-    from n2b_shared.bedrock import converse_text, extract_json_object
+    """Graph JSON from the configured LLM (LM Studio or Bedrock); None = fall back to the rule catalog."""
+    from n2b_shared.llm import llm_json
 
     try:
-        return extract_json_object(converse_text(system=_GRAPH_SYSTEM, user=user, temperature=0.1))
+        return llm_json(_GRAPH_SYSTEM, user, max_tokens=get_settings().BEDROCK_MAX_TOKENS, temperature=0.1)
     except Exception:
-        logger.exception("Bedrock graph extraction failed for %s", raw_id)
+        logger.exception("LLM graph extraction failed for %s", raw_id)
         return None
 
 
@@ -206,13 +207,13 @@ def _extract_with_bedrock(
     rec: dict[str, Any],
     rejected: list[dict[str, Any]] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]] | None:
-    settings = get_settings()
-    if settings.LLM_PROVIDER.strip().lower() != "bedrock":
-        return None
-    from n2b_shared.bedrock import bedrock_configured
+    from n2b_shared.llm import llm_enabled, llm_provider
 
-    if not bedrock_configured():
-        logger.error("LLM_PROVIDER=bedrock but no Bedrock credentials are set")
+    provider = llm_provider()
+    if provider not in ("bedrock", "lmstudio"):
+        return None
+    if not llm_enabled():
+        logger.error("LLM_PROVIDER=%s but it is not configured (credentials missing)", provider)
         return None
     full_text = rec.get("text_normalized") or ""
     title = rec.get("title") or rec["raw_id"]
@@ -234,10 +235,10 @@ def _extract_with_bedrock(
         parsed = retry or parsed
     normalized = _normalize_bedrock_graph(rec, parsed, rejected)
     if normalized is None:
-        logger.warning("Bedrock graph for %s had no usable nodes", rec.get("raw_id"))
+        logger.warning("LLM graph for %s had no usable nodes", rec.get("raw_id"))
         return None
     logger.info(
-        "Bedrock graph for %s nodes=%s edges=%s",
+        "LLM graph for %s nodes=%s edges=%s",
         rec["raw_id"],
         len(normalized[0]),
         len(normalized[1]),

@@ -37,7 +37,7 @@ def _api_headers() -> dict[str, str]:
     tok = _current_token.get()
     if tok:
         return {"Authorization": f"Bearer {tok}"}
-    return {"X-N2B-Actor": _current_conn_id.get(), "X-N2B-Role": "agent"}
+    return {}  # no key -> the API answers 401 and the agent is told to connect with its key
 
 
 async def _api_request(method: str, path: str, json_body: dict[str, Any] | None = None, params: dict[str, Any] | None = None) -> dict[str, Any] | list[Any]:

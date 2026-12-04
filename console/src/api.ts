@@ -1,4 +1,4 @@
-export type RoleType = "admin" | "user" | "viewer";
+export type RoleType = "admin" | "user" | "reviewer" | "viewer";
 
 export interface AuthUser {
   user_id: string;
@@ -49,12 +49,7 @@ export async function apiFetch<T>(
     headers.set("Content-Type", "application/json");
   }
   const session = getStoredSession();
-  if (session?.token) {
-    headers.set("Authorization", `Bearer ${session.token}`);
-  } else if (user) {
-    headers.set("X-N2B-Actor", user.email);
-    headers.set("X-N2B-Role", user.role);
-  }
+  if (session?.token) headers.set("Authorization", `Bearer ${session.token}`);
 
   const resp = await fetch(`${API_BASE}${path}`, { ...init, headers });
   if (!resp.ok) {
@@ -728,10 +723,6 @@ export async function downloadRawInput(actor: AuthUser | null, kind: AssetKind, 
   const headers = new Headers();
   const session = getStoredSession();
   if (session?.token) headers.set("Authorization", `Bearer ${session.token}`);
-  else if (actor) {
-    headers.set("X-N2B-Actor", actor.email);
-    headers.set("X-N2B-Role", actor.role);
-  }
   const resp = await fetch(`${API_BASE}/v1/data-assets/${kind}/${encodeURIComponent(id)}/raw?download=1`, { headers });
   if (!resp.ok) throw new Error(`${resp.status} ${resp.statusText}`);
   const disposition = resp.headers.get("Content-Disposition") || "";

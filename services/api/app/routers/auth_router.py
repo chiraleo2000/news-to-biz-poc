@@ -54,22 +54,28 @@ def list_demo_accounts() -> dict[str, Any]:
         "enabled": True,
         "accounts": [
             {
-                "role": "admin",
-                "email": "admin@betimes.local",
-                "display_name": "Somchai Admin (ผู้ดูแลนำเข้า & เชื่อมต่อ)",
-                "summary": "จัดการ Connections, อนุมัติ Source Request Tickets, Lifecycle 4 ขั้น, Export Audit Log",
-            },
-            {
                 "role": "user",
                 "email": "user@betimes.local",
-                "display_name": "Nida Analyst (เจ้าของข้อมูล & ผู้ใช้ระบบ)",
-                "summary": "ส่งตั๋วขอแหล่งใหม่, ตั้งคำสำคัญและเกณฑ์คะแนน, อัปโหลดเอกสารและฐานภายใน 8 ไลบรารี, ดู Signal/Graph",
+                "display_name": "นิดา (ผู้ใช้งาน)",
+                "summary": "อ่านและค้นข่าว ติดตามหัวข้อที่สนใจ เพิ่มข่าวหรือเอกสาร และส่งข่าวให้ผู้ตรวจดู",
+            },
+            {
+                "role": "reviewer",
+                "email": "reviewer@betimes.local",
+                "display_name": "ภูมิ (ผู้ตรวจข้อมูล)",
+                "summary": "ตรวจและแก้ข้อมูลข่าวที่รอตรวจ ให้คะแนนผลสรุปของ AI",
+            },
+            {
+                "role": "admin",
+                "email": "admin@betimes.local",
+                "display_name": "สมชาย (ผู้ดูแลระบบ)",
+                "summary": "ดูแลแหล่งข่าว ดูประวัติการนำเข้า และปรับคุณภาพการวิเคราะห์ของ AI",
             },
             {
                 "role": "viewer",
                 "email": "viewer@betimes.local",
-                "display_name": "Arthit Executive (ผู้สังเกตการณ์)",
-                "summary": "ดูภาพรวม Dataflow, สถานะงาน, คลังข้อมูล, กราฟ และ Signal แบบอ่านอย่างเดียว",
+                "display_name": "อาทิตย์ (ผู้บริหาร ดูอย่างเดียว)",
+                "summary": "ดูภาพรวมและอ่านข่าว ไม่สามารถแก้ไขข้อมูล",
             },
         ],
     }
@@ -116,8 +122,8 @@ def demo_login(body: DemoLoginRequest) -> dict[str, Any]:
     if not s.DEMO_AUTH_ENABLED:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Demo login is disabled")
     role_norm = body.role.strip().lower()
-    if role_norm not in ("admin", "user", "viewer"):
-        raise HTTPException(status_code=400, detail="Role must be admin, user, or viewer")
+    if role_norm not in ("admin", "user", "reviewer", "viewer"):
+        raise HTTPException(status_code=400, detail="Role must be admin, user, reviewer, or viewer")
 
     with get_conn() as conn:
         with conn.cursor() as cur:

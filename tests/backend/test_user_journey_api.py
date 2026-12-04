@@ -38,14 +38,15 @@ from n2b_shared.queue import (
     get_redis,
 )
 from n2b_worker.graph_quality import quote_in_source
+from auth_tokens import bearer
 
 API = os.environ.get("API_URL", "http://api:8000")
 MCP = os.environ.get("MCP_URL", "http://mcp-ingest:8101")
 AGENT_KEY = "n2b_dev_agent_key_001"
 MCP_KEY = "n2b_dev_mcp_key_001"
-ADMIN = {"X-N2B-Actor": "journey-admin", "X-N2B-Role": "admin"}
-USER = {"X-N2B-Actor": "journey-user", "X-N2B-Role": "user"}
-VIEWER = {"X-N2B-Actor": "journey-viewer", "X-N2B-Role": "viewer"}
+ADMIN = bearer("journey-admin", "admin")
+USER = bearer("journey-user", "user")
+VIEWER = bearer("journey-viewer", "viewer")
 DONE_STATES = ("stored", "tagged", "duplicate", "fail")
 PIPELINE_TIMEOUT = float(os.environ.get("PIPELINE_TIMEOUT", "900"))
 
@@ -241,7 +242,11 @@ def test_b2_step3_enrichment_semantic_qa_and_candidates(pipeline_done, started_a
         (started_at,),
     )
     assert all(r["semantic_score"] is not None for r in rows), "semantic score missing"
-    assert any(r["qa_checked"] for r in rows), "Auto-QA never sampled a document"
+    llm_on = httpx.get(f"{API}/v1/system/llm", timeout=15).json().get("llm_active")
+    if llm_on:  # Auto-QA asks the model; with LLM_PROVIDER=mock there is nothing to ask
+        assert any(r["qa_checked"] for r in rows), "Auto-QA never sampled a document"
+    else:
+        assert not any(r["qa_checked"] for r in rows), "Auto-QA claims a check without a model"
     cands = db_rows("SELECT COUNT(*) AS n FROM keyword_candidates")[0]["n"]
     assert cands > 0, "no YAKE/KeyBERT candidates harvested"
     deepfake = next(r for r in rows if any("deepfake" in str(k).lower() for k in r["keywords"]))
@@ -622,7 +627,9 @@ def test_g1_all_eight_libraries_versioning_and_hybrid_search(client):
 def test_h1_role_matrix_and_auth(client):
     assert client.get(f"{API}/v1/jobs").status_code == 401
     assert client.get(f"{API}/v1/jobs", headers=VIEWER).status_code == 200
-    assert client.get(f"{API}/v1/jobs", headers={"X-N2B-Actor": "x", "X-N2B-Role": "root"}).status_code == 400
+    # a role typed into a header is not a login any more
+    assert client.get(f"{API}/v1/jobs", headers={"X-N2B-Actor": "x", "X-N2B-Role": "admin"}).status_code == 401
+    assert client.get(f"{API}/v1/jobs", headers=bearer("x", "root")).status_code == 401
     assert client.post(f"{API}/v1/connections", headers=USER, json={"name": "x", "type": "agent"}).status_code == 403
     assert client.post(f"{API}/v1/sources", headers=USER, json={"conn_id": "CONN-GOV", "name": "x"}).status_code == 403
     assert client.post(f"{API}/v1/pipeline/reset", headers=USER, json={"confirm": True}).status_code == 403
@@ -631,7 +638,7 @@ def test_h1_role_matrix_and_auth(client):
     assert client.post(f"{API}/v1/pipeline/reprocess", headers=VIEWER).status_code == 403
     accounts = client.get(f"{API}/v1/auth/demo-accounts").json()
     assert accounts["enabled"]
-    assert {a["role"] for a in accounts["accounts"]} == {"admin", "user", "viewer"}
+    assert {a["role"] for a in accounts["accounts"]} == {"admin", "user", "reviewer", "viewer"}
     for role in ("admin", "user", "viewer"):
         tok = client.post(f"{API}/v1/auth/demo-login", json={"role": role}).json()
         me = client.get(f"{API}/v1/auth/me", headers={"Authorization": f"Bearer {tok['access_token']}"}).json()

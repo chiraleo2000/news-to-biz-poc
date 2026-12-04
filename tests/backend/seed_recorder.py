@@ -104,7 +104,9 @@ class FakeNeo4j:
         return SimpleNamespace(consume=lambda: None)
 
 
-DEMO_PASSWORDS = SimpleNamespace(DEMO_ADMIN_PASSWORD="", DEMO_USER_PASSWORD="", DEMO_VIEWER_PASSWORD="")
+DEMO_PASSWORDS = SimpleNamespace(
+    DEMO_ADMIN_PASSWORD="", DEMO_USER_PASSWORD="", DEMO_VIEWER_PASSWORD="", DEMO_REVIEWER_PASSWORD=""
+)
 
 
 @contextmanager

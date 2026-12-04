@@ -12,14 +12,44 @@ D TinyFish / โอเพนซอร์ส   ┘   + กันซ้ำด้�
 
 > ส่วนที่ 3 (การค้นพบโอกาส, `data-api` / `mcp-data`) อยู่นอกเกณฑ์ตรวจรับของ PoC นี้ ดูสถานะจริงที่ [`docs/PLAN_COVERAGE.md`](docs/PLAN_COVERAGE.md)
 
+## ห้องข่าว (หน้าใช้งานหลักของ PoC)
+
+เปิด http://127.0.0.1:13000 แล้วเลือกบทบาท หน้าจอแสดงเฉพาะเมนูของหน้าที่นั้น
+
+| บทบาท | อีเมล | ใช้ทำอะไร |
+| --- | --- | --- |
+| ผู้ใช้งาน (นิดา) | user@betimes.local | อ่านและค้นข่าว ติดดาว ซ่อนข่าวที่ไม่เกี่ยว ตั้งหัวข้อที่ติดตาม เพิ่มข่าวหรือไฟล์ แจ้งข้อมูลผิด |
+| ผู้ตรวจข้อมูล (ภูมิ) | reviewer@betimes.local | ตรวจ แก้ หรือตัดข่าวที่รอตรวจ ให้คะแนนผลสรุปของ AI |
+| ผู้ดูแลระบบ (สมชาย) | admin@betimes.local | ทุกอย่างข้างบน + เปิดปิดแหล่งข่าว สั่งนำเข้า ดูประวัติและปัญหาการนำเข้า แก้คำสั่งที่ให้ AI และเทียบผล |
+| ผู้บริหาร ดูอย่างเดียว (อาทิตย์) | viewer@betimes.local | ดูหน้าแรกและคลังข่าวอย่างเดียว |
+
+รหัสผ่านอยู่ใน `.env` (`DEMO_*_PASSWORD`, ผู้ตรวจใช้ `DEMO_REVIEWER_PASSWORD` ค่าเริ่มต้น `ReviewerDemo!2026`) หรือกดปุ่ม "เข้าใช้งาน" ในหน้าเข้าสู่ระบบ
+
+**ข่าวมาจากไหน:** โฟลเดอร์ข้างโปรเจกต์ `../ai-news`, `../gov-news-thailand`, `../police-news-intel-kit/github-pages/data` และ `../tech-law-thailand` (ต่อเข้า container แบบอ่านอย่างเดียว) ระบบนำเข้าเองตอนเปิดเครื่องและทุก `DESK_AUTO_IMPORT_HOURS` ชั่วโมง (ค่าเริ่มต้น 6) ผู้ดูแลสั่งนำเข้าทันทีได้ที่เมนู "แหล่งข่าวและการนำเข้า" การนำเข้าซ้ำไม่สร้างข่าวซ้ำ ข่าวที่เนื้อหาเปลี่ยนจะถูกส่งให้ผู้ตรวจดูอีกครั้ง
+
+**ข่าวที่ต้องตรวจ:** กฎหมายใหม่ทุกฉบับ, ข่าวรัฐที่ไม่ทราบหน่วยงาน, ข่าวที่ต้นทางไม่มีหัวข้อ (ระบบตั้งหัวข้อให้), ข่าวที่เนื้อหาสั้นผิดปกติ, ข่าวที่ผู้ใช้เพิ่มหรือแจ้งว่าผิด และสุ่ม 1 ใน 10 ของข่าว 30 วันล่าสุด
+
+**AI:** ใช้ LM Studio ตามหัวข้อ 1.1 ถ้ายังไม่เชื่อม ระบบใช้สรุปอย่างง่ายจากข้อมูลในคลังข่าวและบอกไว้ในหน้า "ผลสรุปของ AI" ทุกผลสรุปเก็บเวลา ผล และชุดคำสั่งที่ใช้ ผู้ตรวจให้คะแนน ผู้ดูแลแก้คำสั่งเป็นชุดใหม่แล้วเทียบคะแนนกับชุดเดิมได้ การสรุปเป็นชุดแสดงความคืบหน้าและกดหยุดได้ ระบบกรองคำตอบที่ AI ลอกคำถามกลับมา และแปลงรายการคำสำคัญที่ AI ส่งมาเป็นข้อความให้ถูกต้อง
+
+**การเข้าใช้:** ทุกคำขอต้องมาจากการเข้าสู่ระบบ (โทเคน) หรือคีย์ของแหล่งข้อมูลเท่านั้น ระบบไม่เชื่อบทบาทที่เขียนมาในส่วนหัวคำขอแล้ว ถ้าจำเป็นต้องใช้แบบเดิมตอนพัฒนาบนเครื่องตัวเอง ตั้ง `ALLOW_HEADER_AUTH=true` ใน `.env` (ห้ามเปิดบนเครื่องที่คนอื่นเข้าถึงได้)
+
+API ของหน้านี้อยู่ที่ `/v1/desk/*` (`services/api/app/routers/desk.py`), ตัวนำเข้าอยู่ที่ `services/shared/n2b_shared/news_desk.py`, ตารางอยู่ใน migration `006_news_desk.sql`–`008_demo_names_thai.sql`, หน้าจออยู่ที่ `console/src/desk/` หน้าเดิมแบบเทคนิค (`console/src/pages/*`) ไม่ได้อยู่ในเมนูแล้วแต่ยังเก็บไว้ในโค้ด
+
 ## 1. ติดตั้ง
 
-ต้องมี Docker Desktop (Compose v2) เท่านั้น
+ต้องมี Docker Desktop และ [LM Studio](https://lmstudio.ai) (โมเดลภาษารันบนเครื่องนี้ ไม่ต้องใช้คีย์ cloud)
 
 ```powershell
-copy .env.example .env      # แก้รหัสผ่านใน .env ก่อนใช้งานจริง
-docker compose up -d --build
-docker compose ps           # ทุกบริการต้องเป็น (healthy)
+# คำสั่งเดียว: ตรวจ Docker + LM Studio, สร้าง .env (สุ่มรหัสผ่านให้), build, up -d --wait, แสดง URL และโมเดลที่ใช้อยู่
+powershell -ExecutionPolicy Bypass -File scripts\local_up.ps1
+```
+
+หรือทำเอง:
+
+```powershell
+copy .env.example .env      # แก้รหัสผ่านใน .env ก่อนใช้งานจริง (change-me-...)
+docker compose up -d --build        # เครื่องที่ plugin ใช้ไม่ได้ให้ใช้ docker-compose แทน
+docker compose ps                   # ทุกบริการต้องเป็น (healthy)
 ```
 
 | บริการ | URL (เครื่องตัวเอง) |
@@ -31,6 +61,45 @@ docker compose ps           # ทุกบริการต้องเป็�
 | Neo4j Browser | http://127.0.0.1:17474 |
 
 พอร์ตแก้ได้ใน `.env` (`N2B_*_PORT`) ค่าเริ่มต้นเลี่ยงพอร์ตของโปรเจกต์อื่นบนเครื่อง
+
+### 1.1 โมเดลในเครื่องด้วย LM Studio (ค่าเริ่มต้น)
+
+`LLM_PROVIDER=lmstudio` และ `EMBED_PROVIDER=lmstudio` เป็นค่าเริ่มต้นของ `.env.example` / `docker-compose.yml` LLM ใช้ใน Step 3 (QA แท็ก, คัดคำสำคัญ), Step 4 (สกัดกราฟ + ตรวจ quote), entity resolution และ rerank ของ `search_evidence` ส่วน embedding ใช้กับ chunk / การค้นหาเวกเตอร์
+
+**ตั้งค่า LM Studio**
+1. ดาวน์โหลดโมเดลแชต ค่าแนะนำคือ `google/gemma-4-e2b` (Gemma 4 E2B ตัวเล็ก เร็วพอบนโน้ตบุ๊ก ตั้งไว้ใน `LMSTUDIO_MODEL`) และโมเดล embedding (แนะนำ `nomic-embed-text-v1.5` หรือ `embeddinggemma` / `bge-m3`)
+2. แท็บ Developer → โหลดโมเดลทั้งสอง → ตั้ง Context Length อย่างน้อย **8192** (Step 4 ส่งเอกสารได้ถึง ~8,000 ตัวอักษร) → **Start Server** (พอร์ต 1234)
+3. ไม่ต้องเปิด "Serve on Local Network" บน Docker Desktop ปกติ (container เรียกผ่าน `host.docker.internal`) เปิดเฉพาะเมื่อใช้ Linux/WSL ที่เข้าถึง localhost ของ host ไม่ได้
+4. ตรวจ: `curl http://localhost:1234/v1/models` ต้องเห็นรายชื่อโมเดล
+
+**ตัวแปรใน `.env`** (ปล่อยว่างได้ = ใช้โมเดลแรกที่โหลดอยู่ `local_up.ps1` จะ pin ให้)
+
+| ตัวแปร | ความหมาย |
+| --- | --- |
+| `LMSTUDIO_BASE_URL` | `http://host.docker.internal:1234/v1` (จาก container) / `http://localhost:1234/v1` (รันนอก Docker) |
+| `LMSTUDIO_MODEL`, `LMSTUDIO_FAST_MODEL` | id โมเดลแชต / โมเดลเบาสำหรับงานสั้น (ไม่ใส่ = ใช้ตัวหลัก) |
+| `LMSTUDIO_EMBED_MODEL` | id โมเดล embedding |
+| `LMSTUDIO_TIMEOUT` | วินาทีที่รอ 1 คำตอบ (ค่าเริ่มต้น 180) |
+| `LMSTUDIO_API_KEY` | ข้อความอะไรก็ได้ (LM Studio ไม่ตรวจ) |
+| `LMSTUDIO_EMBED_QUERY_PREFIX/DOC_PREFIX` | prefix ของ embedding (อัตโนมัติสำหรับ nomic / embeddinggemma) |
+
+**สลับ provider:** แก้ `.env` แล้ว `docker compose up -d` — `LLM_PROVIDER=mock` (กฎอย่างเดียว ไม่เรียกโมเดล), `bedrock` (cloud, ต้องมีคีย์), `lmstudio`; `EMBED_PROVIDER=local|lmstudio|bedrock|tei`
+
+**พฤติกรรมเมื่อ LM Studio ไม่พร้อม:** worker ไม่ล่ม LLM คืนค่าว่างแล้วใช้กฎ (catalog / คำสำคัญ) เหมือนโหมด mock; เชื่อมต่อไม่ได้จะพักเรียก 20 วินาทีเพื่อไม่ให้งานค้าง; embedding ถอยไปใช้ตัวฝังแบบ hash ในตัว (เวกเตอร์สองชนิดเทียบกันไม่ได้ จึงควรรันงานใหม่เมื่อ LM Studio กลับมา) โมเดล embedding ที่ได้ <1024 มิติจะเติมศูนย์ให้เท่าคอลัมน์ pgvector (cosine ไม่เปลี่ยน) ถ้าเกิน 1024 ระบบถอยไปใช้ hash
+
+**ตรวจว่าใช้โมเดลอะไร / ติดต่อได้ไหม:** `GET http://127.0.0.1:18010/v1/system/llm` หรือ `powershell scripts\llm_status.ps1`
+
+**แก้ปัญหา LM Studio**
+
+| อาการ | แก้ |
+| --- | --- |
+| `/v1/system/llm` บอก `reachable: false` | ยังไม่ Start Server / พอร์ตไม่ใช่ 1234 / Windows Firewall บล็อก — อนุญาต LM Studio (Private network) แล้ว `docker exec <api> curl http://host.docker.internal:1234/v1/models` |
+| `host.docker.internal` ไม่รู้จัก | ใช้ Docker Desktop หรือคงบรรทัด `extra_hosts: host.docker.internal:host-gateway` ใน compose (มีให้แล้ว) |
+| `model not found` / HTTP 404 | `LMSTUDIO_MODEL` ไม่ตรง id ใน `/v1/models` — แก้หรือปล่อยว่าง |
+| timeout / งานช้า | โมเดลโหลดครั้งแรกหรือรันบน CPU ช้า: ใช้โมเดลเล็กลง, เพิ่ม `LMSTUDIO_TIMEOUT`, คาดว่า 1 เอกสารใช้เวลาหลายสิบวินาที-นาที |
+| log มี `Failed to load model ... canceled` / embedding ถอยไปใช้ hash | LM Studio สลับโมเดลเข้า-ออกหน่วยความจำ (JIT) ระหว่างแชตกับ embedding — โหลดทั้งสองโมเดลค้างไว้พร้อมกัน (ปิด Auto-unload / JIT) หรือใช้โมเดลที่เล็กลงให้พอดี RAM/VRAM |
+| เทสต์ที่มี deadline ตายตัว (180–420 วินาที) หมดเวลา | เทสต์แนว end-to-end ออกแบบไว้กับโหมดกฎ: บนโมเดลโลคัลที่ช้า ให้รันด้วย `LLM_PROVIDER=mock EMBED_PROVIDER=local` (เช่น `$env:LLM_PROVIDER='mock'` ก่อน `docker-compose up -d`) |
+| กราฟออกมาจาก catalog ไม่ใช่จาก LLM | โมเดลตอบ JSON ไม่ได้/quote ไม่ตรงต้นฉบับ (ถูกกันไว้ตั้งใจ) — ใช้โมเดลที่ใหญ่ขึ้น ดู log `docker compose logs worker-analyze` |
 
 ## 2. เข้าใช้งาน
 
