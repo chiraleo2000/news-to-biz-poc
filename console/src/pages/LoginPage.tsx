@@ -113,7 +113,7 @@ export const LoginPage: React.FC<{ onAuthenticated: (user: AuthUser) => void }> 
           </div>
           <h2 className="mb-1 text-[15px] font-semibold text-slate-900">เข้าสู่ระบบ</h2>
           <p className="mb-4 text-[13px] text-slate-500">ใช้อีเมลและรหัสผ่านที่ได้รับอนุมัติแล้ว</p>
-          {error && <div className="mb-4 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[13px] text-rose-800">{error}</div>}
+          {error && <div data-testid="login-error" className="mb-4 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[13px] text-rose-800">{error}</div>}
           <form onSubmit={(e) => void handlePasswordLogin(e)} className="space-y-4">
             <div>
               <label htmlFor="login-email" className="mb-1 block text-[13px] text-slate-700">อีเมล</label>

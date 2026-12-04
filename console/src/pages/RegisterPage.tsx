@@ -10,22 +10,38 @@ export const RegisterPage: React.FC = () => {
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading) return;
+    const cleanName = name.trim();
+    const cleanEmail = email.trim();
+    if (!cleanName) {
+      setError("กรอกชื่อที่แสดง");
+      return;
+    }
+    if (password.length < 8) {
+      setError("รหัสผ่านต้องยาวอย่างน้อย 8 ตัวอักษร");
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
       const resp = await fetch("/api/v1/auth/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ display_name: name, email, password }),
+        body: JSON.stringify({ display_name: cleanName, email: cleanEmail, password }),
       });
       const body = (await resp.json()) as { detail?: unknown; message?: string };
       if (!resp.ok) {
         const detail = body.detail;
-        const message = typeof detail === "string" ? detail : "สมัครไม่สำเร็จ ตรวจชื่อ อีเมล และรหัสผ่านอีกครั้ง";
+        let message = "สมัครไม่สำเร็จ ตรวจชื่อ อีเมล และรหัสผ่านอีกครั้ง";
+        if (typeof detail === "string") message = detail;
+        else if (detail && typeof detail === "object" && !Array.isArray(detail)) {
+          const msg = (detail as { message?: unknown }).message;
+          if (typeof msg === "string" && msg) message = msg;
+        }
         throw new Error(message);
       }
       const note = body.message || "สร้างบัญชีแล้ว กำลังรอผู้ดูแลระบบอนุมัติ";
-      window.location.hash = `#/pending?email=${encodeURIComponent(email.trim())}&note=${encodeURIComponent(note)}`;
+      window.location.hash = `#/pending?email=${encodeURIComponent(cleanEmail)}&note=${encodeURIComponent(note)}`;
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "สมัครไม่สำเร็จ");
     } finally {
@@ -67,7 +83,7 @@ export const RegisterPage: React.FC = () => {
           </button>
         </form>
         <p className="mt-4 text-center text-[13px] text-slate-600">
-          มีบัญชีแล้ว? <a href="#/login" className="font-medium text-[#0F6CBD] hover:underline">กลับไปเข้าสู่ระบบ</a>
+          มีบัญชีแล้ว? <a href="#/login" data-testid="register-back-login" className="font-medium text-[#0F6CBD] hover:underline">กลับไปเข้าสู่ระบบ</a>
         </p>
       </div>
     </div>

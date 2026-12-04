@@ -52,8 +52,22 @@ class ApproveUser(BaseModel):
     role: Literal["admin", "user", "reviewer", "viewer"] = "user"
 
 
+class AdminUpdateUser(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    role: Literal["admin", "user", "reviewer", "viewer"] | None = None
+    is_active: bool | None = None
+
+
 # The role that already uploads files, adds topics and requests URL sources.
 DATA_OWNER_ROLE = "user"
+_STATUS_ACTIVE = "active"
+_STATUS_PENDING = "pending"
+_STATUS_REJECTED = "rejected"
+_MSG_USER_NOT_FOUND = "ไม่พบบัญชีนี้"
+_MSG_BAD_ROLE = "เลือกบทบาทไม่ถูกต้อง"
+_MSG_SELF_GUARD = "ไม่สามารถเปลี่ยนสถานะบัญชีของตัวเองได้"
+_MSG_EMAIL_TAKEN = "อีเมลนี้มีบัญชีอยู่แล้ว"
+_DEMO_USER_IDS = frozenset({"USR-ADMIN-01", "USR-USER-01", "USR-VIEWER-01", "USR-REVIEWER-01"})
 _EMAIL_RE = re.compile(r"[^@\s]+@[^@\s.]+(?:\.[^@\s.]+)+")
 _DEMO_EMAIL = {
     "admin": "admin@betimes.local",
@@ -68,6 +82,10 @@ _LOGIN_SQL = """
 _BY_EMAIL_SQL = """
     SELECT user_id, email, display_name, role, is_active, account_status
     FROM users WHERE email = %s
+"""
+_BY_ID_SQL = """
+    SELECT user_id, email, display_name, role, is_active, account_status
+    FROM users WHERE user_id = %s
 """
 _INSERT_USER_SQL = """
     INSERT INTO users (user_id, email, display_name, role, password_hash, is_active, account_status)
@@ -88,6 +106,12 @@ _APPROVE_SQL = """
 _REJECT_SQL = """
     UPDATE users
     SET is_active = FALSE, account_status = 'rejected'
+    WHERE user_id = %s
+    RETURNING user_id, email, display_name, role, is_active, account_status
+"""
+_UPDATE_USER_SQL = """
+    UPDATE users
+    SET role = %s, is_active = %s, account_status = %s
     WHERE user_id = %s
     RETURNING user_id, email, display_name, role, is_active, account_status
 """
@@ -152,7 +176,10 @@ def list_demo_accounts() -> dict[str, Any]:
 
 @router.post(
     "/login",
-    responses={401: {"description": "Invalid email or password"}},
+    responses={
+        401: {"description": "Invalid email or password"},
+        403: {"description": "Account pending, disabled, or rejected"},
+    },
 )
 def login(body: LoginRequest) -> dict[str, Any]:
     email_norm = body.email.strip().lower()
@@ -253,9 +280,9 @@ def _clean_password(password: str) -> str:
 
 
 def _email_taken_message(account_status: str | None) -> str:
-    if account_status == "pending":
+    if account_status == _STATUS_PENDING:
         return "อีเมลนี้สมัครไว้แล้ว และกำลังรอผู้ดูแลระบบอนุมัติ"
-    if account_status == "rejected":
+    if account_status == _STATUS_REJECTED:
         return "อีเมลนี้ไม่ได้รับอนุมัติ หากต้องการใช้ใหม่ ให้ติดต่อผู้ดูแลระบบ"
     return "อีเมลนี้มีบัญชีอยู่แล้ว ลองเข้าสู่ระบบ"
 
@@ -268,7 +295,7 @@ def _public_user(row: dict[str, Any]) -> dict[str, Any]:
         "display_name": row["display_name"],
         "role": row["role"],
         "is_active": bool(row["is_active"]),
-        "account_status": row.get("account_status") or "active",
+        "account_status": row.get("account_status") or _STATUS_ACTIVE,
     }
     if created is not None:
         body["created_at"] = created.isoformat() if hasattr(created, "isoformat") else str(created)
@@ -277,7 +304,7 @@ def _public_user(row: dict[str, Any]) -> dict[str, Any]:
 
 def _insert_user(cur, *, email: str, name: str, password: str, role: str, active: bool, account_status: str) -> dict[str, Any]:
     if role not in VALID_ROLES:
-        raise HTTPException(status_code=400, detail="เลือกบทบาทไม่ถูกต้อง")
+        raise HTTPException(status_code=400, detail=_MSG_BAD_ROLE)
     cur.execute(_BY_EMAIL_SQL, (email,))
     existing = cur.fetchone()
     if existing:
@@ -302,7 +329,7 @@ def _insert_user(cur, *, email: str, name: str, password: str, role: str, active
     status_code=status.HTTP_201_CREATED,
     responses={
         400: {"description": "ชื่อ อีเมล หรือรหัสผ่านไม่ถูกต้อง"},
-        409: {"description": "อีเมลนี้มีบัญชีอยู่แล้ว"},
+        409: {"description": _MSG_EMAIL_TAKEN},
     },
 )
 def register(body: RegisterRequest) -> dict[str, Any]:
@@ -319,7 +346,7 @@ def register(body: RegisterRequest) -> dict[str, Any]:
                 password=password,
                 role=DATA_OWNER_ROLE,
                 active=False,
-                account_status="pending",
+                account_status=_STATUS_PENDING,
             )
         record_audit_event(
             conn,
@@ -327,11 +354,11 @@ def register(body: RegisterRequest) -> dict[str, Any]:
             role=DATA_OWNER_ROLE,
             action="user_register",
             target=created["user_id"],
-            after_state={"account_status": "pending", "role": DATA_OWNER_ROLE},
+            after_state={"account_status": _STATUS_PENDING, "role": DATA_OWNER_ROLE},
         )
         conn.commit()
     return {
-        "account_status": "pending",
+        "account_status": _STATUS_PENDING,
         "email": email,
         "display_name": name,
         "message": "สร้างบัญชีแล้ว กำลังรอผู้ดูแลระบบอนุมัติ คุณยังเข้าใช้งานไม่ได้",
@@ -350,7 +377,7 @@ def list_users(_actor: Annotated[ActorContext, Depends(require_admin)]) -> list[
     status_code=status.HTTP_201_CREATED,
     responses={
         400: {"description": "ชื่อ อีเมล รหัสผ่าน หรือบทบาทไม่ถูกต้อง"},
-        409: {"description": "อีเมลนี้มีบัญชีอยู่แล้ว"},
+        409: {"description": _MSG_EMAIL_TAKEN},
     },
 )
 def create_user(
@@ -370,7 +397,7 @@ def create_user(
                 password=password,
                 role=body.role,
                 active=True,
-                account_status="active",
+                account_status=_STATUS_ACTIVE,
             )
         record_audit_event(
             conn,
@@ -378,7 +405,7 @@ def create_user(
             role=actor.role,
             action="admin_create_user",
             target=created["user_id"],
-            after_state={"role": body.role, "account_status": "active"},
+            after_state={"role": body.role, "account_status": _STATUS_ACTIVE},
         )
         conn.commit()
     return _public_user(created)
@@ -386,14 +413,14 @@ def create_user(
 
 def _guard_self(actor: ActorContext, user_id: str) -> None:
     if actor.user_id == user_id:
-        raise HTTPException(status_code=400, detail="ไม่สามารถเปลี่ยนสถานะบัญชีของตัวเองได้")
+        raise HTTPException(status_code=400, detail=_MSG_SELF_GUARD)
 
 
 @router.post(
     "/users/{user_id}/approve",
     responses={
         400: {"description": "เปลี่ยนสถานะบัญชีตัวเอง หรือเลือกบทบาทไม่ถูกต้อง"},
-        404: {"description": "ไม่พบบัญชีนี้"},
+        404: {"description": _MSG_USER_NOT_FOUND},
     },
 )
 def approve_user(
@@ -404,20 +431,20 @@ def approve_user(
     _guard_self(actor, user_id)
     role = (body.role if body else None) or DATA_OWNER_ROLE
     if role not in VALID_ROLES:
-        raise HTTPException(status_code=400, detail="เลือกบทบาทไม่ถูกต้อง")
+        raise HTTPException(status_code=400, detail=_MSG_BAD_ROLE)
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(_APPROVE_SQL, (role, user_id))
             updated = cur.fetchone()
         if not updated:
-            raise HTTPException(status_code=404, detail="ไม่พบบัญชีนี้")
+            raise HTTPException(status_code=404, detail=_MSG_USER_NOT_FOUND)
         record_audit_event(
             conn,
             actor=actor.email or actor.actor,
             role=actor.role,
             action="user_approve",
             target=user_id,
-            after_state={"role": role, "account_status": "active"},
+            after_state={"role": role, "account_status": _STATUS_ACTIVE},
         )
         conn.commit()
     return _public_user(updated)
@@ -427,7 +454,7 @@ def approve_user(
     "/users/{user_id}/reject",
     responses={
         400: {"description": "เปลี่ยนสถานะบัญชีตัวเองไม่ได้"},
-        404: {"description": "ไม่พบบัญชีนี้"},
+        404: {"description": _MSG_USER_NOT_FOUND},
     },
 )
 def reject_user(
@@ -440,14 +467,85 @@ def reject_user(
             cur.execute(_REJECT_SQL, (user_id,))
             updated = cur.fetchone()
         if not updated:
-            raise HTTPException(status_code=404, detail="ไม่พบบัญชีนี้")
+            raise HTTPException(status_code=404, detail=_MSG_USER_NOT_FOUND)
         record_audit_event(
             conn,
             actor=actor.email or actor.actor,
             role=actor.role,
             action="user_reject",
             target=user_id,
-            after_state={"account_status": "rejected"},
+            after_state={"account_status": _STATUS_REJECTED},
         )
         conn.commit()
     return _public_user(updated)
+
+
+@router.patch(
+    "/users/{user_id}",
+    responses={
+        400: {"description": "ข้อมูลไม่ถูกต้อง หรือเปลี่ยนบัญชีตัวเองไม่ได้"},
+        404: {"description": _MSG_USER_NOT_FOUND},
+    },
+)
+def update_user(
+    user_id: str,
+    body: AdminUpdateUser,
+    actor: Annotated[ActorContext, Depends(require_admin)],
+) -> dict[str, Any]:
+    _guard_self(actor, user_id)
+    if body.role is None and body.is_active is None:
+        raise HTTPException(status_code=400, detail="ไม่มีข้อมูลที่ต้องการแก้ไข")
+    if body.role is not None and body.role not in VALID_ROLES:
+        raise HTTPException(status_code=400, detail=_MSG_BAD_ROLE)
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(_BY_ID_SQL, (user_id,))
+            existing = cur.fetchone()
+            if not existing:
+                raise HTTPException(status_code=404, detail=_MSG_USER_NOT_FOUND)
+            next_role = body.role if body.role is not None else existing["role"]
+            next_active = body.is_active if body.is_active is not None else bool(existing["is_active"])
+            next_status = _STATUS_ACTIVE if next_active else (existing.get("account_status") or _STATUS_ACTIVE)
+            cur.execute(_UPDATE_USER_SQL, (next_role, next_active, next_status, user_id))
+            updated = cur.fetchone()
+        record_audit_event(
+            conn,
+            actor=actor.email or actor.actor,
+            role=actor.role,
+            action="admin_update_user",
+            target=user_id,
+            before_state={"role": existing["role"], "is_active": bool(existing["is_active"])},
+            after_state={"role": next_role, "is_active": next_active, "account_status": next_status},
+        )
+        conn.commit()
+    return _public_user(updated or existing)
+
+
+@router.delete(
+    "/users/{user_id}",
+    responses={
+        400: {"description": "ลบบัญชีตัวเองหรือบัญชีตัวอย่างไม่ได้"},
+        404: {"description": _MSG_USER_NOT_FOUND},
+    },
+)
+def delete_user(
+    user_id: str,
+    actor: Annotated[ActorContext, Depends(require_admin)],
+) -> dict[str, Any]:
+    _guard_self(actor, user_id)
+    if user_id in _DEMO_USER_IDS:
+        raise HTTPException(status_code=400, detail="ลบบัญชีตัวอย่างของระบบไม่ได้ ให้ปิดใช้งานแทน")
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM users WHERE user_id = %s", (user_id,))
+            if cur.rowcount == 0:
+                raise HTTPException(status_code=404, detail=_MSG_USER_NOT_FOUND)
+        record_audit_event(
+            conn,
+            actor=actor.email or actor.actor,
+            role=actor.role,
+            action="admin_delete_user",
+            target=user_id,
+        )
+        conn.commit()
+    return {"ok": True}

@@ -8,7 +8,12 @@ const THAI = /[\u0E00-\u0E7F]/;
 async function serverDetail(resp: Response): Promise<string> {
   try {
     const data = (await resp.json()) as { detail?: unknown };
-    return typeof data.detail === "string" && THAI.test(data.detail) ? data.detail : "";
+    if (typeof data.detail === "string" && THAI.test(data.detail)) return data.detail;
+    if (data.detail && typeof data.detail === "object" && !Array.isArray(data.detail)) {
+      const msg = (data.detail as { message?: unknown }).message;
+      if (typeof msg === "string" && THAI.test(msg)) return msg;
+    }
+    return "";
   } catch {
     return ""; // not JSON
   }

@@ -88,6 +88,11 @@ def account_hold_detail(account_status: str | None, is_active: bool) -> dict[str
             "code": "pending_approval",
             "message": "บัญชีนี้สร้างแล้ว และกำลังรอผู้ดูแลระบบอนุมัติ คุณยังเข้าห้องข่าวไม่ได้",
         }
+    if status_name == "active" and not is_active:
+        return {
+            "code": "account_disabled",
+            "message": "บัญชีนี้ถูกปิดใช้งานชั่วคราว ติดต่อผู้ดูแลระบบหากต้องการเปิดใช้",
+        }
     return {
         "code": "account_rejected",
         "message": "บัญชีนี้ยังไม่ได้รับอนุมัติ หากต้องการใช้งาน ให้ติดต่อผู้ดูแลระบบ",

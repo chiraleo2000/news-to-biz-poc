@@ -12,18 +12,25 @@ interface AccountRow {
   account_status: string;
 }
 
-const ROLE_OPTIONS: { value: RoleType; label: string }[] = [
-  { value: "user", label: "เจ้าของข้อมูล — อัปโหลดไฟล์ เพิ่มหัวข้อ ขอแหล่งจากลิงก์" },
-  { value: "reviewer", label: "ผู้ตรวจข้อมูล" },
-  { value: "viewer", label: "ผู้ชม (ดูอย่างเดียว)" },
-  { value: "admin", label: "ผู้ดูแลระบบ" },
+const ROLE_OPTIONS: { value: RoleType; label: string; short: string }[] = [
+  { value: "user", label: "เจ้าของข้อมูล — อัปโหลดไฟล์ เพิ่มหัวข้อ ขอแหล่งจากลิงก์", short: "เจ้าของข้อมูล" },
+  { value: "reviewer", label: "ผู้ตรวจข้อมูล", short: "ผู้ตรวจข้อมูล" },
+  { value: "viewer", label: "ผู้ชม (ดูอย่างเดียว)", short: "ผู้ชม" },
+  { value: "admin", label: "ผู้ดูแลระบบ", short: "ผู้ดูแลระบบ" },
 ];
 
-const STATUS_WORD: Record<string, string> = {
-  pending: "รออนุมัติ",
-  active: "ใช้งานได้",
-  rejected: "ไม่อนุมัติ",
-};
+function accountStatusView(row: AccountRow): { text: string; tone: string } {
+  if (row.account_status === "pending") {
+    return { text: "รออนุมัติ", tone: "bg-amber-50 text-amber-800 border-amber-200" };
+  }
+  if (row.account_status === "rejected") {
+    return { text: "ไม่อนุมัติ", tone: "bg-rose-50 text-rose-800 border-rose-200" };
+  }
+  if (!row.is_active) {
+    return { text: "ปิดใช้งาน", tone: "bg-slate-100 text-slate-600 border-slate-300" };
+  }
+  return { text: "ใช้งานได้", tone: "bg-emerald-50 text-emerald-800 border-emerald-200" };
+}
 
 export const UsersAdminPage: React.FC<{ user: AuthUser; onToast: (t: string) => void }> = ({ user, onToast }) => {
   const [rows, setRows] = useState<AccountRow[] | null>(null);
@@ -34,6 +41,7 @@ export const UsersAdminPage: React.FC<{ user: AuthUser; onToast: (t: string) => 
   const [password, setPassword] = useState("");
   const [role, setRole] = useState<RoleType>("user");
   const [busy, setBusy] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
   const [choices, setChoices] = useState<Record<string, RoleType>>({});
 
   const load = useCallback(() => {
@@ -45,12 +53,23 @@ export const UsersAdminPage: React.FC<{ user: AuthUser; onToast: (t: string) => 
 
   const create = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (busy) return;
+    const cleanName = name.trim();
+    const cleanEmail = email.trim();
+    if (!cleanName || !cleanEmail) {
+      setError("กรอกชื่อและอีเมลให้ครบ");
+      return;
+    }
+    if (password.length < 8) {
+      setError("รหัสผ่านต้องยาวอย่างน้อย 8 ตัวอักษร");
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
       await apiFetch("/v1/auth/users", user, {
         method: "POST",
-        body: JSON.stringify({ display_name: name, email, password, role }),
+        body: JSON.stringify({ display_name: cleanName, email: cleanEmail, password, role }),
       });
       onToast(role === "user" ? "สร้างเจ้าของข้อมูลแล้ว เข้าใช้งานได้ทันที" : "สร้างผู้ใช้แล้ว เข้าใช้งานได้ทันที");
       setName("");
@@ -67,6 +86,8 @@ export const UsersAdminPage: React.FC<{ user: AuthUser; onToast: (t: string) => 
   };
 
   const decide = async (row: AccountRow, action: "approve" | "reject") => {
+    if (busyId) return;
+    setBusyId(row.user_id);
     setError(null);
     try {
       if (action === "approve") {
@@ -83,6 +104,26 @@ export const UsersAdminPage: React.FC<{ user: AuthUser; onToast: (t: string) => 
       load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "บันทึกไม่สำเร็จ");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const updateAccount = async (row: AccountRow, patch: { role?: RoleType; is_active?: boolean }, toastMsg: string) => {
+    if (busyId) return;
+    setBusyId(row.user_id);
+    setError(null);
+    try {
+      await apiFetch(`/v1/auth/users/${row.user_id}`, user, {
+        method: "PATCH",
+        body: JSON.stringify(patch),
+      });
+      onToast(toastMsg);
+      load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "อัปเดตบัญชีไม่สำเร็จ");
+    } finally {
+      setBusyId(null);
     }
   };
 
@@ -91,7 +132,7 @@ export const UsersAdminPage: React.FC<{ user: AuthUser; onToast: (t: string) => 
   return (
     <Page
       title="ผู้ใช้ในระบบ"
-      hint="อนุมัติคนที่สมัครเข้ามา หรือเพิ่มผู้ใช้แล้วเปิดใช้ทันที คนที่อนุมัติเป็นเจ้าของข้อมูลจะอัปโหลดไฟล์ เพิ่มหัวข้อ และขอแหล่งจากลิงก์ได้"
+      hint="อนุมัติคนที่สมัครเข้ามา เพิ่มผู้ใช้ใหม่ หรือปรับสิทธิ์และการเปิดใช้งาน"
       actions={
         <button type="button" className="f-btn-primary" data-testid="admin-add-user" onClick={() => setOpen((v) => !v)}>
           <UserPlus className="h-4 w-4" /> เพิ่มผู้ใช้ใหม่
@@ -124,8 +165,9 @@ export const UsersAdminPage: React.FC<{ user: AuthUser; onToast: (t: string) => 
                 ))}
               </select>
             </label>
-            <div className="md:col-span-2">
+            <div className="flex flex-wrap gap-2 md:col-span-2">
               <button type="submit" className="f-btn-primary" disabled={busy}>{busy ? "กำลังสร้าง…" : "สร้างและเปิดใช้งานทันที"}</button>
+              <button type="button" className="f-btn" disabled={busy} onClick={() => setOpen(false)}>ยกเลิก</button>
             </div>
           </form>
         </Card>
@@ -146,15 +188,16 @@ export const UsersAdminPage: React.FC<{ user: AuthUser; onToast: (t: string) => 
                 <select
                   aria-label={`บทบาทของ ${row.display_name}`}
                   className="f-select"
+                  disabled={busyId === row.user_id}
                   value={choices[row.user_id] || "user"}
                   onChange={(e) => setChoices((prev) => ({ ...prev, [row.user_id]: e.target.value as RoleType }))}
                 >
                   {ROLE_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                    <option key={opt.value} value={opt.value}>{opt.short}</option>
                   ))}
                 </select>
-                <button type="button" className="f-btn-primary" data-testid={`approve-${row.email}`} onClick={() => void decide(row, "approve")}>อนุมัติ</button>
-                <button type="button" className="f-btn" onClick={() => void decide(row, "reject")}>ปฏิเสธ</button>
+                <button type="button" className="f-btn-primary" disabled={busyId === row.user_id} data-testid={`approve-${row.email}`} onClick={() => void decide(row, "approve")}>อนุมัติ</button>
+                <button type="button" className="f-btn" disabled={busyId === row.user_id} data-testid={`reject-${row.email}`} onClick={() => void decide(row, "reject")}>ปฏิเสธ</button>
               </div>
             </div>
           ))}
@@ -165,18 +208,58 @@ export const UsersAdminPage: React.FC<{ user: AuthUser; onToast: (t: string) => 
       {rows?.length === 0 && <Empty title="ยังไม่มีผู้ใช้" />}
       {!!rows?.length && (
         <Card>
-          {rows.map((row) => (
-            <div key={row.user_id} className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-4 py-3 last:border-b-0">
-              <div>
-                <div className="text-[14px] font-medium text-slate-900">{row.display_name}</div>
-                <div className="text-[13px] text-slate-500">{row.email}</div>
+          {rows.map((row) => {
+            const statusView = accountStatusView(row);
+            const isSelf = row.user_id === user.user_id;
+            const canManage = !isSelf && row.account_status !== "pending";
+            return (
+              <div key={row.user_id} className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-4 py-3 last:border-b-0" data-testid={`account-row-${row.email}`}>
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[14px] font-medium text-slate-900">{row.display_name}</span>
+                    {isSelf && <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600">บัญชีของคุณ</span>}
+                    <span className={`inline-flex rounded-full border px-2 py-0.5 text-[11px] font-medium ${statusView.tone}`}>{statusView.text}</span>
+                  </div>
+                  <div className="text-[13px] text-slate-500">{row.email}</div>
+                </div>
+                {canManage ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      aria-label={`เปลี่ยนบทบาทของ ${row.display_name}`}
+                      className="f-select"
+                      disabled={busyId === row.user_id}
+                      data-testid={`role-select-${row.email}`}
+                      value={row.role}
+                      onChange={(e) => void updateAccount(row, { role: e.target.value as RoleType }, "เปลี่ยนบทบาทแล้ว")}
+                    >
+                      {ROLE_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>{opt.short}</option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      className="f-btn"
+                      disabled={busyId === row.user_id}
+                      data-testid={`toggle-active-${row.email}`}
+                      onClick={() =>
+                        void updateAccount(
+                          row,
+                          { is_active: !row.is_active },
+                          row.is_active ? "ปิดใช้งานบัญชีแล้ว" : "เปิดใช้งานบัญชีแล้ว"
+                        )
+                      }
+                    >
+                      {row.is_active ? "ปิดใช้งาน" : "เปิดใช้งาน"}
+                    </button>
+                  </div>
+                ) : (
+                  <div className="text-[13px] text-slate-600">
+                    {ROLE_OPTIONS.find((opt) => opt.value === row.role)?.short || row.role}
+                  </div>
+                )}
               </div>
-              <div className="text-right text-[13px] text-slate-600">
-                <div>{ROLE_OPTIONS.find((opt) => opt.value === row.role)?.label.split("—")[0].trim() || row.role}</div>
-                <div>{STATUS_WORD[row.account_status] || row.account_status}</div>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </Card>
       )}
     </Page>

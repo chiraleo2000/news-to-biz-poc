@@ -104,18 +104,20 @@ export const Toast: React.FC<{ text: string | null; onDone: () => void }> = ({ t
 export const Drawer: React.FC<{ open: boolean; onClose: () => void; children: React.ReactNode }> = ({ open, onClose, children }) => {
   const ref = useRef<HTMLDialogElement>(null);
   const onCloseRef = useRef(onClose);
+  const openRef = useRef(open);
   const closingByProp = useRef(false);
   onCloseRef.current = onClose;
+  openRef.current = open;
 
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
     const handleClose = () => {
-      if (!closingByProp.current) onCloseRef.current();
+      if (!closingByProp.current && openRef.current) onCloseRef.current();
     };
     // Escape closes a modal dialog natively and fires "close"; a click on the dimmed backdrop lands on the dialog itself.
     const handleBackdropClick = (event: MouseEvent) => {
-      if (event.target === el) onCloseRef.current();
+      if (event.target === el && openRef.current) onCloseRef.current();
     };
     el.addEventListener("close", handleClose);
     el.addEventListener("click", handleBackdropClick);

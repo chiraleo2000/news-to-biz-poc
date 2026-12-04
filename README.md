@@ -102,36 +102,27 @@ flowchart LR
 
 ## สถานะการทดสอบ (ตามจริง ณ 4 ธ.ค. 2569)
 
+ผลการทดสอบล่าสุดบนเครื่องจริง (`LLM_PROVIDER=bedrock`, `EMBED_PROVIDER=local`) หลังปรับระบบอนุมัติบัญชีผู้ใช้ การขอแหล่งจากลิงก์ จัดกลุ่มข่าว/หลังบ้าน, `n2b-mcp` Read-Only Gateway, และ `<dialog>` drawer (ไฟล์ผลลัพธ์ละเอียดเก็บไว้ใน `test-results/verify-20261204-2140/` นอก git):
+
 | ชุดทดสอบ | ผล | หมายเหตุ |
 | --- | --- | --- |
-| Playwright ห้องข่าวและ Console ตามแผน (`tests/e2e/desk.spec.ts`) | 11 ผ่านจาก 11 | หลักฐาน `docs/test-evidence/desk-e2e-gemma-4-e2b.txt` เทสต์ล้างข้อมูลที่ตัวเองเพิ่มเองทุกครั้ง |
-| Backend ห้องข่าว (`test_news_desk_api.py`) | 125 ผ่านจาก 125 | หลักฐาน `docs/test-evidence/desk-backend-gemma-4-e2b.txt` |
-| Unit `test_contracts.py` | 7 ผ่านจาก 7 | รวมเทสต์ใหม่กันไบต์ NUL จาก PDF |
-| Acceptance ตามแผน ข้อ 4–6 (`test_plan_acceptance.py -k "ac4 or ac5 or ac6"`) | 9 ผ่านจาก 9 | รันหลังแก้ ใช้เวลา 8 นาที 36 วินาทีบนโมเดลในเครื่อง |
-| Backend ชุดเต็ม (acceptance ตามแผน + user journey + dataflow) | **ยังไม่มีผลรอบเต็มที่สะอาด หลังแก้ล่าสุด** | รอบเต็มรอบแรก 280 ผ่าน 6 ล้ม (สาเหตุหลักคือ timeout ของโมเดลในเครื่อง ปรับแล้ว) รอบเต็มรอบสองถูกหยุดกลางทางที่ 56% ใช้เวลาเต็มราว 1 ชั่วโมงบนโมเดลในเครื่อง ควรรัน `scripts\run_fresh_coverage.ps1` ให้จบหนึ่งรอบก่อนส่งมอบจริง |
+| Static checks (`compileall`, `ruff` ไฟล์ที่แก้, `npm run build`) | ผ่านทั้งหมด | 0 error ในไฟล์ที่แก้และรอบงานล่าสุด (ยังมี `ruff` ค้างเดิม 13 จุดในไฟล์เก่าที่ไม่ได้แก้) |
+| Backend ชุดเป้าหมาย (อนุมัติบัญชี, ห้องข่าว unit/API, MCP, จัดกลุ่ม, auth, stage 2) | **66 ผ่านจาก 66** (109.28 วินาที) | `test_account_approval.py`, `test_news_desk_unit.py`, `test_news_desk_api.py`, `test_mcp_gateway.py`, `test_desk_groups.py`, `test_auth_hardening.py`, `test_stage2_workflow.py` |
+| Playwright ห้องข่าว + อนุมัติบัญชี + Dialog + แหล่งจากลิงก์ (`tests/e2e/desk.spec.ts`) | **16 ผ่านจาก 16** (1.3 นาที) | ตรวจสิทธิ์ 4 บทบาท, อนุมัติ/ปฏิเสธ/ปิดใช้งานบัญชี, `<dialog>` focus/Escape/backdrop, คำขอแหล่งจากลิงก์, `problems.json = []` |
+| MCP Read-Only E2E (`scripts/mcp_client_example.py` ผ่าน Local + ngrok `/mcp`) | **ผ่าน** | ไม่มีคีย์ `401` → สร้างคีย์ → `initialize` + `tools/list` (12 tools) → `rag_search("PDPA")` + ตรวจ `ops.audit_event` → ยกเลิกคีย์ `401` |
+| Backend ชุดเต็ม (`docker compose --profile test run --rm test-backend`) | **305 ผ่าน, 1 ล้ม, 1 ข้าม, 0 error** (14 นาที 38 วินาที) | Error เดิม 11 จุดใน `test_user_journey_api.py` และเทสต์อัปโหลด PNG ซ้ำ **ผ่านแล้วทั้งหมด** |
 
-ข้อจำกัดที่รู้อยู่:
+รายละเอียดข้อที่ล้ม/ข้ามในชุด Backend เต็ม:
 
-- ค่า `similarity_threshold_pct` (65%) ยังไม่ปรับให้เข้ากับโมเดล embedding ของ LM Studio (ค่าเฉลี่ยความคล้ายประมาณ 89% ทำให้เกือบทุกเอกสารถูกนับว่า "รู้แล้ว") เทสต์ `b4` จึงเป็น xfail เมื่อใช้ LM Studio
+- **1 ข้าม (`test_ac2b_collector_mock_rss_20_then_0_then_plus_1`)**: ตั้งใจข้ามเมื่อไม่ได้เปิด overlay `docker-compose.e2e.yml` (`mock-rss`)
+- **1 ล้ม (ข้อจำกัดเดิมของข้อมูลสะสม — `test_b4_step6_signals_and_domain_fit`)**: เอกสารชุดทดสอบที่ส่งซ้ำเข้าฐานข้อมูลเดิมมี chunk เดิมอยู่แล้ว ทำให้ค่า similarity สูงเกิน `similarity_threshold_pct` (65%) และถูกจัดเป็น `known=True` ทั้งหมด (ไม่ได้เกิดจากโค้ดรอบนี้; และเมื่อใช้ LM Studio ก็จะติด xfail จากเกณฑ์ 65% เช่นเดียวกัน)
+
+ข้อจำกัดอื่นที่รู้อยู่:
+
 - หน้า "ตรวจข้อมูล" มีงานค้างหลักร้อย (ระบบสุ่มตรวจ 1 ใน 10 ของข่าว 30 วันล่าสุดตอนนำเข้าข้อมูลย้อนหลัง) ผู้ตรวจต้องทยอยตรวจ
 - รายการการเชื่อมต่อมีข้อมูลที่เทสต์ backend สร้างทิ้งไว้ (เช่น `mock rss`, `quota probe`) ควรลบก่อนส่งมอบจริง
 - งานนำเข้าจาก PDF ที่มีไบต์ NUL เคยล้ม (`PostgreSQL text fields cannot contain NUL`) แก้แล้วใน `text_utils.thai_normalize` แต่งานเก่า 2 รายการที่ล้มยังอยู่ในหน้าสถานะงาน
 - พอร์ตในตัวอย่างนี้เป็นค่าจาก `.env.example` (หน้าเว็บ 13000, API 18010) ถ้า `.env` ของคุณไม่ได้ตั้ง จะเป็น 3000 และ 8000
-
-### ผลทดสอบรอบแก้ห้องข่าวและ worker (4 ธ.ค. 2569)
-
-รอบนี้ใช้ Amazon Bedrock เป็น LLM (`LLM_PROVIDER=bedrock`) ส่วนตารางด้านบนเป็นรอบที่ใช้ LM Studio ตัวระบบรองรับทั้งสองแบบ ตัวเลขทั้งหมดมาจากไฟล์ผลจริงในโฟลเดอร์ `test-results/` (โฟลเดอร์นี้อยู่นอก git จึงไม่ถูกส่งขึ้น remote)
-
-| ชุดทดสอบ | ผล | ไฟล์ผล |
-| --- | --- | --- |
-| Playwright ห้องข่าว (`tests/e2e/desk.spec.ts`) | 9 ผ่านจาก 9 (3.2 นาที) | `test-results/diagnose-20261204-125546/e2e-desk-final.txt` |
-| Backend ห้องข่าว API (`test_news_desk_api.py`) | 22 ผ่านจาก 22 (81 วินาที) | `test-results/diagnose-20261204-125546/backend-desk-api.txt` |
-| Backend ชุดเป้าหมายหลังแก้ | 13 ผ่านจาก 13 (2 นาที 56 วินาที) | `test-results/diagnose-20261204-125546/backend-after-fix.txt` |
-| Backend ห้องข่าว unit + API หลังรวมกับ remote (`test_news_desk_unit.py` + `test_news_desk_api.py`) | 33 ผ่านจาก 33 (71 วินาที) | `test-results/rebase-20261204-141722/backend-targeted.txt` |
-
-**ยังไม่ได้รันชุด backend เต็มหลังแก้** รอบเต็มล่าสุดก่อนแก้ได้ 273 ผ่าน, 1 ข้าม, 1 ล้ม, 11 error (13 นาที 1 วินาที) ที่ `test-results/bedrock-20261204-123136/backend-pytest.txt` จึงไม่ควรอ้างว่าชุดเต็มผ่านทั้งหมด
-
-หมายเหตุ: ผล Playwright 9 จาก 9 รันก่อนรวมกับ commit ของ remote ตอนนี้ `desk.spec.ts` มี 11 เทสต์ (เพิ่มเทสต์ Console ตามแผนและภาพหน้าจอสะอาด) และยังไม่ได้รันซ้ำบนไฟล์ที่รวมแล้ว
 
 ## ห้องข่าว (หน้าใช้งานหลักของ PoC)
 

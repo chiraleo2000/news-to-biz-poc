@@ -336,6 +336,171 @@ test("admin manages backoffice groups and subjects", async ({ page }) => {
   await shot(page, "16-admin-backoffice", true);
 });
 
+test("self-registration stays pending until admin approves, and rejected or disabled accounts stay blocked", async ({ page, request }) => {
+  const approveEmail = `e2e-approve-${RUN}@example.com`;
+  const rejectEmail = `e2e-reject-${RUN}@example.com`;
+  const pass = `E2ePass!${RUN}`;
+  const createdIds: string[] = [];
+
+  try {
+    // Seed second pending applicant via API to test reject flow cleanly
+    const regReject = await request.post("/api/v1/auth/register", {
+      data: { display_name: `ทดสอบปฏิเสธ ${RUN}`, email: rejectEmail, password: pass },
+    });
+    expect(regReject.status()).toBe(201);
+
+    // 1. Register via UI -> lands on pending screen
+    await page.goto("/");
+    await page.getByTestId("register-link").click();
+    await expect(page.getByTestId("register-form")).toBeVisible();
+    await checkWording(page, "auth/register");
+    await shot(page, "78-register");
+
+    await page.fill("#register-name", `ทดสอบอนุมัติ ${RUN}`);
+    await page.fill("#register-email", approveEmail);
+    await page.fill("#register-password", pass);
+    await page.getByTestId("register-submit").click();
+
+    const pendingScreen = page.getByTestId("pending-screen");
+    await expect(pendingScreen).toBeVisible();
+    await expect(pendingScreen).toContainText(approveEmail);
+    await expect(pendingScreen).toContainText("รอผู้ดูแลระบบอนุมัติ");
+    await shot(page, "79-pending");
+
+    // 2. Pending user trying to sign in gets routed back to pending screen
+    await page.getByRole("link", { name: /กลับไปหน้าเข้าสู่ระบบ/ }).click();
+    await page.fill("#login-email", approveEmail);
+    await page.fill("#login-password", pass);
+    await page.getByTestId("login-submit-btn").click();
+    await expect(page.getByTestId("pending-screen")).toBeVisible();
+    await page.getByRole("link", { name: /กลับไปหน้าเข้าสู่ระบบ/ }).click();
+
+    // 3. Admin opens UsersAdmin, rejects one and approves the other
+    await login(page, "admin");
+    await go(page, "ผู้ใช้ในระบบ");
+    await expect(page.getByTestId(`pending-${approveEmail}`)).toBeVisible();
+    await expect(page.getByTestId(`pending-${rejectEmail}`)).toBeVisible();
+    await checkWording(page, "admin/users");
+    await shot(page, "80-admin-users-approval");
+
+    await page.getByTestId(`reject-${rejectEmail}`).click();
+    await expect(page.getByText("ปฏิเสธคำขอแล้ว").first()).toBeVisible();
+    await expect(page.getByTestId(`pending-${rejectEmail}`)).toHaveCount(0);
+    await expect(page.getByTestId(`account-row-${rejectEmail}`)).toContainText("ไม่อนุมัติ");
+
+    await page.getByTestId(`approve-${approveEmail}`).click();
+    await expect(page.getByText(/อนุมัติ/).first()).toBeVisible();
+    await expect(page.getByTestId(`pending-${approveEmail}`)).toHaveCount(0);
+    await expect(page.getByTestId(`account-row-${approveEmail}`)).toContainText("ใช้งานได้");
+
+    // 4. Rejected user cannot sign in; approved user signs in and reaches home
+    await page.getByRole("button", { name: "ออกจากระบบ" }).click();
+    await expect(page.getByTestId("login-submit-btn")).toBeVisible();
+    await page.fill("#login-email", rejectEmail);
+    await page.fill("#login-password", pass);
+    await page.getByTestId("login-submit-btn").click();
+    await expect(page.getByTestId("login-error")).toContainText(/ไม่อนุมัติ|ยังไม่ได้รับอนุมัติ/);
+
+    await page.fill("#login-email", approveEmail);
+    await page.fill("#login-password", pass);
+    await page.getByTestId("login-submit-btn").click();
+    await expect(page.locator("aside")).toBeVisible();
+    await expect(page.locator("main h1")).toContainText("สวัสดี");
+
+    // 5. Admin disables the approved user and confirms disabled account cannot sign in
+    await page.getByRole("button", { name: "ออกจากระบบ" }).click();
+    await page.getByTestId("demo-login-admin").click();
+    await expect(page.locator("aside")).toBeVisible();
+    await go(page, "ผู้ใช้ในระบบ");
+    await page.getByTestId(`toggle-active-${approveEmail}`).click();
+    await expect(page.getByText("ปิดใช้งานบัญชีแล้ว").first()).toBeVisible();
+    await page.getByRole("button", { name: "ออกจากระบบ" }).click();
+    await page.fill("#login-email", approveEmail);
+    await page.fill("#login-password", pass);
+    await page.getByTestId("login-submit-btn").click();
+    await expect(page.getByTestId("login-error")).toContainText("ปิดใช้งานชั่วคราว");
+  } finally {
+    const adminResp = await request.post("/api/v1/auth/demo-login", { data: { role: "admin" } });
+    if (adminResp.ok()) {
+      const headers = { Authorization: `Bearer ${(await adminResp.json()).access_token}` };
+      const usersResp = await request.get("/api/v1/auth/users", { headers });
+      if (usersResp.ok()) {
+        for (const u of await usersResp.json()) {
+          if (u.email === approveEmail || u.email === rejectEmail) createdIds.push(u.user_id);
+        }
+      }
+      for (const uid of createdIds) {
+        await request.delete(`/api/v1/auth/users/${uid}`, { headers });
+      }
+    }
+  }
+});
+
+test("news detail dialog handles close button, Escape, backdrop click and keyboard focus", async ({ page }) => {
+  await login(page, "user");
+  await go(page, "คลังข่าว");
+  const trigger = firstNews(page);
+  await expect(trigger).toBeVisible();
+
+  const drawer = page.getByRole("dialog");
+
+  // 1. Open and close with the close button
+  await trigger.click();
+  await expect(drawer).toBeVisible();
+  expect(await page.evaluate(() => Boolean(document.activeElement?.closest("dialog")))).toBe(true);
+  await drawer.getByRole("button", { name: "ปิด" }).click();
+  await expect(drawer).toHaveCount(0);
+  expect(await page.evaluate(() => Boolean(document.activeElement?.closest("dialog")))).toBe(false);
+
+  // 2. Open and close with Escape; focus returns to the trigger button
+  await trigger.click();
+  await expect(drawer).toBeVisible();
+  expect(await page.evaluate(() => Boolean(document.activeElement?.closest("dialog")))).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(drawer).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+
+  // 3. Open and close by clicking the dimmed backdrop outside the right panel
+  await trigger.click();
+  await expect(drawer).toBeVisible();
+  await drawer.click({ position: { x: 20, y: 200 } });
+  await expect(drawer).toHaveCount(0);
+  expect(await page.evaluate(() => Boolean(document.activeElement?.closest("dialog")))).toBe(false);
+});
+
+test("owner requests a URL source and removes it cleanly", async ({ page }) => {
+  const title = `แหล่งทดสอบ ${RUN}`;
+  const url = `https://example.org/n2b-test-${RUN}`;
+  await login(page, "user");
+  await go(page, "แหล่งจากลิงก์");
+  await checkWording(page, "user/url-sources");
+
+  const form = page.getByTestId("url-source-form");
+  await form.locator("input").nth(0).fill(title);
+  await form.locator("input").nth(1).fill(url);
+  await form.locator("textarea").fill(`ติดตามประกาศสำหรับงานทดสอบ ${RUN}`);
+  await page.getByTestId("url-source-submit").click();
+
+  await expect(page.getByText("ส่งคำขอแล้ว รอผู้ดูแลเปิดใช้").first()).toBeVisible();
+  const card = page.locator("main div").filter({ hasText: title }).filter({ has: page.getByRole("button", { name: "ลบ" }) }).first();
+  await expect(card).toContainText("รอผู้ดูแลเปิดใช้");
+
+  // Admin can review/reject and clean up
+  await page.getByRole("button", { name: "ออกจากระบบ" }).click();
+  await page.getByTestId("demo-login-admin").click();
+  await expect(page.locator("aside")).toBeVisible();
+  await go(page, "แหล่งจากลิงก์");
+  const adminCard = page.locator("main div").filter({ hasText: title }).filter({ has: page.getByRole("button", { name: "ไม่เปิดใช้" }) }).first();
+  await expect(adminCard).toBeVisible();
+  await shot(page, "81-url-sources");
+  await adminCard.getByRole("button", { name: "ไม่เปิดใช้" }).click();
+  await expect(page.getByText("ปฏิเสธคำขอแหล่งนี้แล้ว").first()).toBeVisible();
+
+  await page.getByRole("button", { name: `ลบคำขอ ${title}` }).click();
+  await expect(page.getByText("ลบคำขอแหล่งแล้ว").first()).toBeVisible();
+  await expect(page.getByText(title)).toHaveCount(0);
+});
+
 test("tidy: reject the news and drop the topics, groups and backoffice subjects this run added", async ({ request }) => {
   // rejected items and removed topics/groups disappear from every list, so the demo keeps only real data
   const login = async (role: string) => {

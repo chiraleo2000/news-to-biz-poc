@@ -55,9 +55,14 @@ export async function apiFetch<T>(
   if (!resp.ok) {
     let msg = `${resp.status} ${resp.statusText}`;
     try {
-      const data = (await resp.json()) as { detail?: string | Array<{ msg?: string }>; error?: string };
+      const data = (await resp.json()) as {
+        detail?: string | { message?: string } | Array<{ msg?: string }>;
+        error?: string;
+      };
       if (Array.isArray(data.detail)) {
         msg = data.detail.map((d) => d.msg || JSON.stringify(d)).join("; ") || msg;
+      } else if (data.detail && typeof data.detail === "object") {
+        msg = data.detail.message || msg;
       } else {
         msg = data.detail || data.error || msg;
       }

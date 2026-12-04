@@ -7,6 +7,7 @@ import logging
 import uuid
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
+from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from n2b_shared.contracts import (
@@ -53,6 +54,7 @@ from ..catalog_data import load_live_opportunities, load_opportunities, load_sou
 from ..ownership import audit, require_assignable_owner, update_row
 
 CONN_NOT_FOUND = "Connection not found"
+_REQ_NOT_FOUND = "Source request not found"
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/v1", tags=["admin"])
@@ -652,17 +654,38 @@ def activate_source(source_id: str, actor: Annotated[ActorContext, Depends(requi
 
 
 @router.get("/source-requests")
-def list_source_requests() -> list[dict[str, Any]]:
+def list_source_requests(_actor: Annotated[ActorContext, Depends(get_console_actor)]) -> list[dict[str, Any]]:
     with get_conn() as conn, conn.cursor() as cur:
         cur.execute("SELECT * FROM source_requests ORDER BY created_at DESC")
         return cur.fetchall()
 
 
-@router.post("/source-requests", status_code=status.HTTP_201_CREATED)
+def _clean_source_url(raw_url: str | None) -> str | None:
+    cleaned = (raw_url or "").strip()
+    if not cleaned:
+        return None
+    parsed = urlparse(cleaned)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise HTTPException(status_code=400, detail="ลิงก์ต้องขึ้นต้นด้วย https:// หรือ http://")
+    return cleaned
+
+
+@router.post(
+    "/source-requests",
+    status_code=status.HTTP_201_CREATED,
+    responses={400: {"description": "ข้อมูลคำขอแหล่งข้อมูลไม่ถูกต้อง"}},
+)
 def create_source_request(
     body: SourceRequestCreate,
     actor: Annotated[ActorContext, Depends(require_user_or_admin)],
 ) -> dict[str, Any]:
+    clean_title = body.title.strip()
+    if not clean_title:
+        raise HTTPException(status_code=400, detail="กรุณาใส่ชื่อแหล่งข้อมูล")
+    clean_reason = body.reason.strip()
+    if not clean_reason:
+        raise HTTPException(status_code=400, detail="กรุณาบอกเหตุผลที่ต้องติดตาม")
+    clean_url = _clean_source_url(body.url)
     req_id = f"REQ-{uuid.uuid4().hex[:6].upper()}"
     with get_conn() as conn:
         with conn.cursor() as cur:
@@ -672,7 +695,7 @@ def create_source_request(
                 VALUES (%s, %s, %s, %s, %s, %s, %s, 'pending')
                 RETURNING *
                 """,
-                (req_id, actor.actor, body.title.strip(), body.url, body.type, body.bucket, body.reason.strip()),
+                (req_id, actor.actor, clean_title, clean_url, body.type, body.bucket, clean_reason),
             )
             created = cur.fetchone()
         record_audit_event(
@@ -682,7 +705,7 @@ def create_source_request(
             action="create_source_request",
             target=req_id,
             before_state=None,
-            after_state={"title": body.title, "bucket": body.bucket},
+            after_state={"title": clean_title, "bucket": body.bucket},
         )
         conn.commit()
     return require_row(created, what="created source request")
@@ -692,7 +715,7 @@ def create_source_request(
     "/source-requests/{request_id}/decision",
     responses={
         400: {"description": "Invalid decision or request already decided"},
-        404: {"description": "Source request not found"},
+        404: {"description": _REQ_NOT_FOUND},
     },
 )
 def decide_source_request(
@@ -708,7 +731,7 @@ def decide_source_request(
             cur.execute("SELECT * FROM source_requests WHERE request_id = %s", (request_id,))
             req_row = cur.fetchone()
             if not req_row:
-                raise HTTPException(status_code=404, detail="Source request not found")
+                raise HTTPException(status_code=404, detail=_REQ_NOT_FOUND)
             if req_row["status"] != "pending":
                 raise HTTPException(status_code=400, detail="Source request already decided")
 
@@ -756,6 +779,38 @@ def decide_source_request(
         )
         conn.commit()
     return require_row(updated, what="decided source request")
+
+
+@router.delete(
+    "/source-requests/{request_id}",
+    responses={
+        403: {"description": "ลบได้เฉพาะคำขอที่คุณส่งเอง"},
+        404: {"description": _REQ_NOT_FOUND},
+    },
+)
+def delete_source_request(
+    request_id: str,
+    actor: Annotated[ActorContext, Depends(require_user_or_admin)],
+) -> dict[str, Any]:
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT request_id, requested_by FROM source_requests WHERE request_id = %s", (request_id,))
+            req_row = cur.fetchone()
+            if not req_row:
+                raise HTTPException(status_code=404, detail=_REQ_NOT_FOUND)
+            owners = {v for v in (actor.actor, actor.email, actor.user_id) if v}
+            if actor.role != "admin" and req_row["requested_by"] not in owners:
+                raise HTTPException(status_code=403, detail="ลบได้เฉพาะคำขอที่คุณส่งเอง")
+            cur.execute("DELETE FROM source_requests WHERE request_id = %s", (request_id,))
+        record_audit_event(
+            conn,
+            actor=actor.actor,
+            role=actor.role,
+            action="delete_source_request",
+            target=request_id,
+        )
+        conn.commit()
+    return {"ok": True}
 
 
 @router.get("/audit", response_model=list[AuditEventOut])

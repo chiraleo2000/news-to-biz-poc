@@ -65,12 +65,15 @@ class _Cur:
         values = tuple(params or ())
         self.row = None
         self.rows = []
+        self.rowcount = 0
         if "insert into audit_events" in query:
             return
         if query.startswith("update users"):
             self._update_user(query, values)
         elif query.startswith("insert into users"):
             self._insert_user(values)
+        elif query.startswith("delete from users"):
+            self._delete_user(values)
         else:
             self._select_users(query, values)
 
@@ -86,6 +89,18 @@ class _Cur:
             if row:
                 row.update(is_active=False, account_status="rejected")
                 self.row = row
+        elif "set role = %s, is_active = %s, account_status = %s" in query:
+            role, active, status_val, user_id = values
+            row = self.store.by_id.get(user_id)
+            if row:
+                row.update(role=role, is_active=bool(active), account_status=status_val)
+                self.row = row
+
+    def _delete_user(self, values: tuple) -> None:
+        row = self.store.by_id.pop(values[0], None)
+        if row:
+            self.store.by_email.pop(row["email"], None)
+            self.rowcount = 1
 
     def _insert_user(self, values: tuple) -> None:
         user_id, email, name, role, password_hash, active, account_status = values
@@ -266,3 +281,41 @@ def test_admin_add_user_is_active_immediately(api: TestClient):
     signed_in = api.post("/v1/auth/login", json={"email": "new.owner@example.com", "password": PHRASE})
     assert signed_in.status_code == 200
     assert signed_in.json()["user"]["role"] == "user"
+
+
+def test_admin_reject_role_change_disable_and_delete(api: TestClient):
+    headers = _admin_headers(api)
+    api.post("/v1/auth/register", json={"display_name": "สายใจ", "email": "saijai@example.com", "password": PHRASE})
+    uid = api.store.by_email["saijai@example.com"]["user_id"]  # type: ignore[attr-defined]
+
+    rejected = api.post(f"/v1/auth/users/{uid}/reject", headers=headers)
+    assert rejected.status_code == 200
+    assert rejected.json()["account_status"] == "rejected"
+
+    rej_login = api.post("/v1/auth/login", json={"email": "saijai@example.com", "password": PHRASE})
+    assert rej_login.status_code == 403
+    assert rej_login.json()["detail"]["code"] == "account_rejected"
+
+    re_approved = api.post(f"/v1/auth/users/{uid}/approve", headers=headers, json={"role": "reviewer"})
+    assert re_approved.status_code == 200
+    assert re_approved.json()["role"] == "reviewer"
+
+    changed = api.patch(f"/v1/auth/users/{uid}", headers=headers, json={"role": "viewer", "is_active": False})
+    assert changed.status_code == 200
+    assert changed.json()["role"] == "viewer"
+    assert changed.json()["is_active"] is False
+
+    disabled_login = api.post("/v1/auth/login", json={"email": "saijai@example.com", "password": PHRASE})
+    assert disabled_login.status_code == 403
+    assert disabled_login.json()["detail"]["code"] == "account_disabled"
+
+    enabled = api.patch(f"/v1/auth/users/{uid}", headers=headers, json={"is_active": True})
+    assert enabled.status_code == 200
+    ok_login = api.post("/v1/auth/login", json={"email": "saijai@example.com", "password": PHRASE})
+    assert ok_login.status_code == 200
+    assert ok_login.json()["user"]["role"] == "viewer"
+
+    assert api.patch("/v1/auth/users/USR-TEST-ADMIN", headers=headers, json={"is_active": False}).status_code == 400
+    assert api.delete("/v1/auth/users/USR-ADMIN-01", headers=headers).status_code == 400
+    assert api.delete(f"/v1/auth/users/{uid}", headers=headers).status_code == 200
+    assert "saijai@example.com" not in api.store.by_email  # type: ignore[attr-defined]
