@@ -118,6 +118,21 @@ flowchart LR
 - งานนำเข้าจาก PDF ที่มีไบต์ NUL เคยล้ม (`PostgreSQL text fields cannot contain NUL`) แก้แล้วใน `text_utils.thai_normalize` แต่งานเก่า 2 รายการที่ล้มยังอยู่ในหน้าสถานะงาน
 - พอร์ตในตัวอย่างนี้เป็นค่าจาก `.env.example` (หน้าเว็บ 13000, API 18010) ถ้า `.env` ของคุณไม่ได้ตั้ง จะเป็น 3000 และ 8000
 
+### ผลทดสอบรอบแก้ห้องข่าวและ worker (4 ธ.ค. 2569)
+
+รอบนี้ใช้ Amazon Bedrock เป็น LLM (`LLM_PROVIDER=bedrock`) ส่วนตารางด้านบนเป็นรอบที่ใช้ LM Studio ตัวระบบรองรับทั้งสองแบบ ตัวเลขทั้งหมดมาจากไฟล์ผลจริงในโฟลเดอร์ `test-results/` (โฟลเดอร์นี้อยู่นอก git จึงไม่ถูกส่งขึ้น remote)
+
+| ชุดทดสอบ | ผล | ไฟล์ผล |
+| --- | --- | --- |
+| Playwright ห้องข่าว (`tests/e2e/desk.spec.ts`) | 9 ผ่านจาก 9 (3.2 นาที) | `test-results/diagnose-20261204-125546/e2e-desk-final.txt` |
+| Backend ห้องข่าว API (`test_news_desk_api.py`) | 22 ผ่านจาก 22 (81 วินาที) | `test-results/diagnose-20261204-125546/backend-desk-api.txt` |
+| Backend ชุดเป้าหมายหลังแก้ | 13 ผ่านจาก 13 (2 นาที 56 วินาที) | `test-results/diagnose-20261204-125546/backend-after-fix.txt` |
+| Backend ห้องข่าว unit + API หลังรวมกับ remote (`test_news_desk_unit.py` + `test_news_desk_api.py`) | 33 ผ่านจาก 33 (71 วินาที) | `test-results/rebase-20261204-141722/backend-targeted.txt` |
+
+**ยังไม่ได้รันชุด backend เต็มหลังแก้** รอบเต็มล่าสุดก่อนแก้ได้ 273 ผ่าน, 1 ข้าม, 1 ล้ม, 11 error (13 นาที 1 วินาที) ที่ `test-results/bedrock-20261204-123136/backend-pytest.txt` จึงไม่ควรอ้างว่าชุดเต็มผ่านทั้งหมด
+
+หมายเหตุ: ผล Playwright 9 จาก 9 รันก่อนรวมกับ commit ของ remote ตอนนี้ `desk.spec.ts` มี 11 เทสต์ (เพิ่มเทสต์ Console ตามแผนและภาพหน้าจอสะอาด) และยังไม่ได้รันซ้ำบนไฟล์ที่รวมแล้ว
+
 ## ห้องข่าว (หน้าใช้งานหลักของ PoC)
 
 เปิด http://127.0.0.1:13000 แล้วเลือกบทบาท หน้าจอแสดงเฉพาะเมนูของหน้าที่นั้น
@@ -285,6 +300,40 @@ docker compose --profile sonar run --rm sonar-scanner -Dsonar.token=<token>
 ```
 
 `docker-compose.e2e.yml` เพิ่มเว็บ RSS จำลองและอนุญาตให้ collector เข้าถึงที่อยู่ภายใน (ปกติระบบกัน SSRF ไม่ให้ดึงที่อยู่ภายใน)
+
+### 5.1 วิธีรันเทสต์ทีละชุด
+
+ทุกคำสั่งรันที่โฟลเดอร์โปรเจกต์ และต้องขึ้น stack ก่อน (`docker compose up -d`) บริการเทสต์ `test-backend` และ `playwright-e2e` อยู่ใน profile `test` ของ `docker-compose.yml` โค้ดเทสต์อยู่ที่ `tests/backend/` และ `tests/e2e/`
+
+```powershell
+# Backend: เฉพาะห้องข่าว (unit + API)
+docker compose --profile test run --rm test-backend pytest -q backend/test_news_desk_unit.py backend/test_news_desk_api.py
+
+# Backend: ไฟล์เดียวหรือเลือกด้วย -k
+docker compose --profile test run --rm test-backend pytest -q backend/test_stage1_integration.py
+docker compose --profile test run --rm test-backend pytest -v backend/test_plan_acceptance.py -k "ac4 or ac5 or ac6"
+
+# Playwright: เฉพาะห้องข่าว (ตั้งค่าใน tests/e2e/playwright.config.ts: เทสต์ละ 60 วินาที, expect 15 วินาที, workers 1)
+docker compose --profile test run --rm --build playwright-e2e npx playwright test desk.spec.ts
+```
+
+หลังแก้โค้ดใน `services/` หรือ `console/` ต้อง build บริการที่เกี่ยวข้องใหม่ก่อนรัน เพราะ container รันโค้ดจาก image: `docker compose up -d --build api console worker-ingest worker-tag worker-analyze` (เทสต์ backend จะ build image ของตัวเองให้เมื่อใส่ `--build`)
+
+ผลที่ผ่านมาเก็บไว้ที่ `test-results/<ชื่อรอบ>/` ได้ด้วยการ redirect เช่น `... *> test-results\my-run\backend.txt` ภาพหน้าจอของ Playwright ไปที่ `tests/e2e/screenshots/desk/` (ไฟล์ `problems.json` ในโฟลเดอร์เดียวกันต้องว่างเปล่า)
+
+รอบเต็มและความครอบคลุม:
+
+```powershell
+# ชุดเต็มทั้งหมด (ใช้เวลานาน บนโมเดลในเครื่องราว 1 ชั่วโมง)
+docker compose -f docker-compose.yml -f docker-compose.e2e.yml --profile test run --rm --build test-backend
+
+# สคริปต์ความครอบคลุม (ผลที่ docs/test-evidence/coverage/)
+powershell -ExecutionPolicy Bypass -File scripts\run_fresh_coverage.ps1
+```
+
+ระวัง: `scripts\run_fresh_coverage.ps1` ปิด stack พร้อมลบ volume (ฐานข้อมูลว่างเปล่าเพื่อเริ่มใหม่) อย่ารันบนเครื่องที่มีข้อมูลที่ต้องการเก็บ
+
+ตรวจ LLM ที่ใช้อยู่: `powershell scripts\llm_status.ps1` หรือ `GET /v1/system/llm`
 
 ## 6. แก้ปัญหาที่พบบ่อย
 
